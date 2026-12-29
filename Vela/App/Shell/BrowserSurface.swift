@@ -39,5 +39,4 @@ enum BrowserSurface: Equatable {
     }
 
     /// Whether a reader owns the screen.
-    var isNovel: Bool { novelSession != nil }
 }

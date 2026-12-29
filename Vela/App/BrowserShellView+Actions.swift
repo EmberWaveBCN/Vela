@@ -95,35 +95,6 @@ extension BrowserShellView {
         }
     }
 
-    /// Acts on a scanned QR payload. A web address opens in a new tab —
-    /// routed through 无痕模式 like every other new page; anything else is
-    /// copied, with the payload named in the notice so the copy is
-    /// confirmed rather than assumed.
-    func handleScannedText(_ raw: String) {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-
-        let looksLikeAddress: Bool = {
-            if text.contains("://") {
-                return URL(string: text)?.host?.isEmpty == false
-            }
-            // A bare domain: ASCII, dotted, no whitespace, and it parses
-            // once the scheme is supplied.
-            return !text.contains(" ")
-                && text.contains(".")
-                && text.allSatisfy(\.isASCII)
-                && URL(string: "https://\(text)")?.host?.isEmpty == false
-        }()
-
-        showQRScanner = false
-        if looksLikeAddress, let url = BrowserUrlResolver.storedUrl(text) {
-            tabManager.openTab(url: url, openSource: .user)
-        } else {
-            UIPasteboard.general.string = text
-            qrCopyNotice = text
-        }
-    }
-
     /// The live web view of the active tab, when it has one.
     var activeWebView: WKWebView? {
         guard let tab = activeTab else { return nil }

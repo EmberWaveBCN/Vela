@@ -199,7 +199,6 @@ extension BrowserShellView {
                                 onGoBack: {
                                     env.webCoordinator.goBack()
                                 },
-                                onCopyAddress: {},
                                 onHome: { goHome(tab) }
                             )
                         )

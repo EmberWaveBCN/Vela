@@ -33,7 +33,6 @@ struct WebPageErrorView: View {
     var canGoBack: Bool
     var onReload: () -> Void
     var onGoBack: () -> Void
-    var onCopyAddress: () -> Void
     var onHome: () -> Void
 
     @Environment(\.browserPalette) private var palette

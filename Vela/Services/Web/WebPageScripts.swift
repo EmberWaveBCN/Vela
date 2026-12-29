@@ -23,7 +23,6 @@ public enum WebPageScripts {
         case scroll = "velaScroll"
         case pageMetrics = "velaPageMetrics"
         case elementPick = "velaElementPick"
-        case console = "velaConsole"
         case userScript = "velaUserScript"
         /// Page-side permission questions from the location, clipboard and
         /// notification bridge. Camera, microphone and motion arrive through

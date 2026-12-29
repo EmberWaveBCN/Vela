@@ -50,7 +50,6 @@ struct TabsOverviewView: View {
     @Namespace private var modeAnimation
     @FocusState private var searchFieldFocused: Bool
 
-    private static let tabDragSpace = "vela.tabs.overview.drag"
     private static let cardHeaderAllowance: CGFloat = 34
     private static let compactLandscapeCardHeaderAllowance: CGFloat = 26
 
@@ -133,13 +132,6 @@ struct TabsOverviewView: View {
     private var pinnedTabs: [BrowserTabState] { visibleTabs.filter(\.pinned) }
     private var unpinnedTabs: [BrowserTabState] { visibleTabs.filter { !$0.pinned } }
 
-    private var fallbackCanvasSize: CGSize {
-        CGSize(
-            width: max(overviewSize.width, 375),
-            height: max(overviewSize.height - (isRegularWidth ? 110 : 168), 320)
-        )
-    }
-
     var body: some View {
         let _ = env.settings.appLanguage
 
@@ -163,7 +155,6 @@ struct TabsOverviewView: View {
         .onPreferenceChange(TabOverviewSizeKey.self) { size in
             overviewSize = size
         }
-        .coordinateSpace(.named(Self.tabDragSpace))
         .overlay(alignment: .topLeading) {
             tabMenuLayer
         }

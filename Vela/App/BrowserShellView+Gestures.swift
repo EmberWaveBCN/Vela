@@ -271,11 +271,6 @@ extension BrowserShellView {
         }
     }
 
-    func handleEdgeSwipeBack() {
-        guard let target = currentEdgeSwipeBackTarget else { return }
-        handleEdgeSwipeBack(target: target)
-    }
-
     // MARK: - Back and forward availability
 
     /// Whether the back button should be live.

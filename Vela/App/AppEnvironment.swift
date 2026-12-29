@@ -154,6 +154,7 @@ public final class AppEnvironment {
     public var proxy: AppProxyService { services.proxy }
     public var secureDns: SecureDnsService { services.secureDns }
     public var webdavSync: WebDAVSyncService { services.webdavSync }
+    public var hints: ContextualHintStore { services.hints }
     public var commands: BrowserCommandCenter { services.commands }
     public var startupError: String? { services.startupError }
 

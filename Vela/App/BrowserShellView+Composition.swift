@@ -215,6 +215,7 @@ extension BrowserShellView {
                         onOrientationSettled: {
                             refreshActiveOverviewPreviewAfterRotation()
                         },
+                        hints: env.hints,
                         onClose: {
                             dismissTabsOverviewImmediately()
                         }

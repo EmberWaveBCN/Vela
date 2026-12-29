@@ -60,6 +60,8 @@ public final class AppServices {
     public let secureDns: SecureDnsService
     /// WebDAV 跨端双向同步调度器与合并引擎.
     public let webdavSync: WebDAVSyncService
+    /// Just-in-time contextual usage hints shown as the user encounters each feature.
+    public let hints: ContextualHintStore
 
     /// Set when the database could not be opened. Every window shows the same
     /// error, because there is only one database.
@@ -84,6 +86,7 @@ public final class AppServices {
         self.permissionAudit = PermissionAuditService()
         self.systemPermissions = SystemPermissionService()
         self.externalNavigationAudit = ExternalNavigationAuditService()
+        self.hints = ContextualHintStore()
 
         // The picture used to belong to the home alone; it is the shell's
         // background now. Carrying it over at launch keeps the picture an

@@ -111,10 +111,6 @@ public final class DownloadService: NSObject {
         return event
     }
 
-    public func dismissLatestActivity() {
-        latestActivity = nil
-    }
-
     private func recordActivity(_ kind: DownloadActivityEvent.Kind, for task: DownloadTask, message: String? = nil) {
         latestActivity = DownloadActivityEvent(
             taskGuid: task.guid,
@@ -180,7 +176,6 @@ public final class DownloadService: NSObject {
     private var activeGuids: Set<String> = []
     /// The web view each task came from, kept weakly for the WebKit fallback.
     private var sourceWebViews: [String: WeakWebView] = [:]
-    /// The confirmation sheet's payload.
 
     /// The enriched request each active transfer is using, for the WebKit fallback.
     private var preparedRequests: [String: URLRequest] = [:]
@@ -221,7 +216,6 @@ public final class DownloadService: NSObject {
     }
 
     /// Transfers interrupted by an app termination, offered for resume at launch.
-    /// terminal records for this purpose.
     @discardableResult
     public func reconcileInterruptedTasks() -> [DownloadTask] {
         purgeAbandonedPrivateDownloads()
@@ -362,7 +356,7 @@ public final class DownloadService: NSObject {
 
     /// Resolves a non-colliding destination for a filename.
     ///
-    /// download of the same name becomes `report (1).pdf` rather than
+    /// A download of the same name becomes `report (1).pdf` rather than
     /// overwriting the first.
     public func resolveDestination(suggestedFileName: String) -> URL {
         let directory = downloadsDirectory
@@ -442,37 +436,6 @@ public final class DownloadService: NSObject {
         } else {
             enqueue(item)
         }
-    }
-
-    /// Starts a download a user script asked for with `GM_download`.
-    ///
-    /// The confirmation prompt is bypassed: the script's author asked for the
-    /// transfer and the user installed the script. Everything else — queueing,
-    /// segmented transfer, the WebKit fallback, the list entry — is the normal
-    /// path.
-    @discardableResult
-    public func enqueueScriptDownload(
-        url: URL,
-        suggestedFileName: String,
-        boundary: BrowserDataBoundary,
-        webView: WKWebView?
-    ) -> DownloadTask {
-        let seeded = suggestedFileName.isEmpty
-            ? (url.lastPathComponent.isEmpty ? "download" : url.lastPathComponent)
-            : suggestedFileName
-        let task = DownloadTask(
-            windowId: boundary.windowId,
-            privateSessionId: boundary.privateSessionId,
-            profileId: boundary.profileId,
-            privacyMode: boundary.privacyMode,
-            dataScope: boundary.dataScope,
-            requestUrl: url.absoluteString,
-            suggestedFileName: Self.sanitizeFileName(seeded),
-            status: .pending
-        )
-        let item = QueuedDownload(task: task, request: URLRequest(url: url), webView: webView)
-        enqueue(item)
-        return task
     }
 
     /// Script downloads use a permission-checked foreground transport, then commit file + record.

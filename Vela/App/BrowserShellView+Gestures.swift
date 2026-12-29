@@ -242,6 +242,7 @@ extension BrowserShellView {
     }
 
     func handleEdgeSwipeBack(target: EdgeSwipeBackTarget) {
+        env.hints.markSeen(.edgeSwipeBack)
         switch target {
         case .closeNovelReader:
             withAnimation(BrowserMotion.novelEnter(reduceMotion)) {
@@ -269,11 +270,6 @@ extension BrowserShellView {
             guard activeTab != nil else { return }
             goBack()
         }
-    }
-
-    func handleEdgeSwipeBack() {
-        guard let target = currentEdgeSwipeBackTarget else { return }
-        handleEdgeSwipeBack(target: target)
     }
 
     // MARK: - Back and forward availability

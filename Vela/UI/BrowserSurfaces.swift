@@ -88,6 +88,7 @@ extension View {
 struct BrowserListSurface: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.browserPalette) private var palette
+    @Environment(\.browserBackgroundStyle) private var backgroundStyle
     @Environment(\.browserReduceTransparency) private var reduceTransparency
 
     /// Whether the rows get a card fill of their own. Off for a plain list,
@@ -96,6 +97,8 @@ struct BrowserListSurface: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
+        let usesAmbientBackdrop = backgroundStyle.usesAmbient && !reduceTransparency
+        let rowOpacity = palette.visualStyle.rowOpacity(reduceTransparency: reduceTransparency || !usesAmbientBackdrop)
         content
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
@@ -103,22 +106,27 @@ struct BrowserListSurface: ViewModifier {
             // opaque palette surface this screen always had.
             .background {
                 Group {
-                    if colorScheme == .light {
+                    if usesAmbientBackdrop {
+                        ZStack {
+                            AmbientBackgroundView()
+                            palette.chromeBackground.opacity(colorScheme == .dark ? 0.42 : 0.34)
+                        }
+                    } else if colorScheme == .light {
                         ZStack {
                             Color(uiColor: .systemGroupedBackground)
                             if palette.id != "default" {
-                                palette.chromeBackground.opacity(0.45)
+                                palette.chromeBackground.opacity(0.55)
                             }
                         }
                     } else {
-                        AmbientSurfaceFill(opacity: 0.90)
+                        AmbientSurfaceFill(opacity: 0.92)
                     }
                 }
                 .ignoresSafeArea()
             }
-            .toolbarBackground(palette.chromeBackground, for: .navigationBar)
+            .toolbarBackground(palette.chromeBackground.opacity(usesAmbientBackdrop ? 0.86 : 1), for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .listRowBackground(rowsAreCards ? palette.card : Color.clear)
+            .listRowBackground(rowsAreCards ? palette.card.opacity(rowOpacity) : Color.clear)
     }
 }
 
@@ -141,33 +149,46 @@ extension View {
 /// own spacing.
 struct SettingsListStyle: ViewModifier {
     @Environment(\.browserPalette) private var palette
+    @Environment(\.browserBackgroundStyle) private var backgroundStyle
+    @Environment(\.browserReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
+        let usesAmbientBackdrop = backgroundStyle.usesAmbient && !reduceTransparency
+        let rowOpacity = palette.visualStyle.rowOpacity(reduceTransparency: reduceTransparency || !usesAmbientBackdrop)
         content
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background {
-                ZStack {
-                    Color(uiColor: .systemGroupedBackground)
-                    if palette.id != "default" {
-                        palette.chromeBackground.opacity(colorScheme == .dark ? 0.22 : 0.42)
+                Group {
+                    if usesAmbientBackdrop {
+                        ZStack {
+                            AmbientBackgroundView()
+                            palette.chromeBackground.opacity(colorScheme == .dark ? 0.50 : 0.36)
+                        }
+                    } else {
+                        ZStack {
+                            Color(uiColor: .systemGroupedBackground)
+                            if palette.id != "default" {
+                                palette.chromeBackground.opacity(colorScheme == .dark ? 0.58 : 0.55)
+                            }
+                        }
                     }
                 }
                 .ignoresSafeArea()
             }
             .toolbarBackground(.automatic, for: .navigationBar)
             .listRowBackground(
-                palette.id == "default"
+                palette.id == "default" && !usesAmbientBackdrop
                     ? Color(uiColor: .secondarySystemGroupedBackground)
-                    : palette.card.opacity(colorScheme == .dark ? 0.94 : 0.98)
+                    : palette.card.opacity(rowOpacity)
             )
             .foregroundStyle(palette.primaryText)
             .tint(palette.accent)
             .listSectionSpacing(16)
             .listRowInsets(EdgeInsets(top: 10, leading: BrowserSpacing.regular,
                                       bottom: 10, trailing: BrowserSpacing.regular))
-            .listRowSeparatorTint(Color(uiColor: .separator))
+            .listRowSeparatorTint(palette.separator)
             .environment(\.defaultMinListRowHeight, 46)
             .scrollDismissesKeyboard(.interactively)
             .textFieldStyle(.roundedBorder)
@@ -259,7 +280,12 @@ struct BrowserFloatingChrome: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let glassTintOpacity = colorScheme == .dark ? 0.24 : 0.30
+        let style = palette.visualStyle
+        let baseGlassTint = colorScheme == .dark ? 0.22 : 0.26
+        let glassTintOpacity = min(0.55, baseGlassTint + style.chromeTint)
+        let topRimOpacity = style.surface == .paper
+            ? (colorScheme == .dark ? 0.14 : 0.24)
+            : (colorScheme == .dark ? 0.24 : 0.60)
         #if compiler(>=6.2)
         if #available(iOS 26.0, *), !reduceTransparency {
             content
@@ -273,7 +299,7 @@ struct BrowserFloatingChrome: ViewModifier {
                     shape.strokeBorder(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(colorScheme == .dark ? 0.22 : 0.55),
+                                Color.white.opacity(topRimOpacity),
                                 palette.cardStroke
                             ],
                             startPoint: .top,
@@ -284,9 +310,9 @@ struct BrowserFloatingChrome: ViewModifier {
                     .allowsHitTesting(false)
                 }
                 .shadow(
-                    color: palette.visualStyle.resolvedElevation(elevation).shadowColor(for: colorScheme),
-                    radius: palette.visualStyle.resolvedElevation(elevation).radius,
-                    y: palette.visualStyle.resolvedElevation(elevation).y
+                    color: style.resolvedElevation(elevation).shadowColor(for: colorScheme),
+                    radius: style.resolvedElevation(elevation).radius,
+                    y: style.resolvedElevation(elevation).y
                 )
         } else {
             legacySurface(content, shape: shape)
@@ -299,21 +325,26 @@ struct BrowserFloatingChrome: ViewModifier {
     /// The pre-iOS-26 surface: tint under a blur, hairline stroke, shadow.
     @ViewBuilder
     private func legacySurface(_ content: Content, shape: RoundedRectangle) -> some View {
+        let style = palette.visualStyle
         content
             .background {
-                if reduceTransparency {
-                    shape.fill(palette.chromeBackground)
+                if reduceTransparency || style.surface == .paper {
+                    shape.fill(style.surface == .paper ? palette.card.opacity(0.96) : palette.chromeBackground)
                 } else {
                     shape.fill(material)
-                    shape.fill(palette.chromeBackground.opacity(colorScheme == .light ? 0.45 : 0.25))
+                    shape.fill(
+                        palette.chromeBackground.opacity(
+                            (colorScheme == .light ? 0.42 : 0.26) + style.chromeTint
+                        )
+                    )
                 }
             }
-            .overlay(shape.strokeBorder(palette.cardStroke, lineWidth: 1))
+            .overlay(shape.strokeBorder(palette.cardStroke, lineWidth: 0.85))
             .clipShape(shape)
             .shadow(
-                color: palette.visualStyle.resolvedElevation(elevation).shadowColor(for: colorScheme),
-                radius: palette.visualStyle.resolvedElevation(elevation).radius,
-                y: palette.visualStyle.resolvedElevation(elevation).y
+                color: style.resolvedElevation(elevation).shadowColor(for: colorScheme),
+                radius: style.resolvedElevation(elevation).radius,
+                y: style.resolvedElevation(elevation).y
             )
     }
 }

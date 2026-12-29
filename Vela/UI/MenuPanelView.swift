@@ -64,6 +64,8 @@ struct MenuPanelView: View {
     /// the 下载管理 tile.
     var activeDownloadCount: Int = 0
     var downloadProgress: Double? = nil
+    /// Contextual hint store injected by the live shell.
+    var hints: ContextualHintStore? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Whether the panel is showing its editor instead of its grid.
@@ -175,6 +177,17 @@ struct MenuPanelView: View {
                 headerRow
                 if isPrivateMode {
                     privateScriptsQuickStrip
+                }
+                if hints?.shouldShow(.menuCustomize) == true {
+                    ContextualHintCard(hint: .menuCustomize) {
+                        withAnimation(BrowserMotion.notice(reduceMotion)) {
+                            hints?.markSeen(.menuCustomize)
+                        }
+                    }
+                    .frame(maxWidth: 420)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, BrowserSpacing.regular)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
                 tileGrid
             }
@@ -316,6 +329,7 @@ struct MenuPanelView: View {
             Spacer(minLength: 4)
 
             Button {
+                hints?.markSeen(.menuCustomize)
                 withAnimation(BrowserMotion.sheet(reduceMotion)) { isEditing = true }
             } label: {
                 Image(systemName: "pencil")
@@ -695,6 +709,7 @@ struct MenuPanelView: View {
 
     private func beginDragging(_ tile: MenuTile) {
         guard draggingTileID == nil else { return }
+        hints?.markSeen(.menuCustomize)
         let visible = layout.visibleTiles
         guard let index = visible.firstIndex(where: { $0.id == tile.id }),
               let center = slotCenter(at: index),

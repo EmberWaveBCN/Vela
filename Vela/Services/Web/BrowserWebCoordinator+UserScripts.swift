@@ -832,12 +832,6 @@ extension BrowserWebCoordinator {
         }
     }
 
-    private func allCookies(from store: WKHTTPCookieStore) async -> [HTTPCookie] {
-        await withCheckedContinuation { continuation in
-            store.getAllCookies { continuation.resume(returning: $0) }
-        }
-    }
-
     private func setCookie(_ cookie: HTTPCookie, in store: WKHTTPCookieStore) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             store.setCookie(cookie) { continuation.resume() }

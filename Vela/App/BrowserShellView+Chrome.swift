@@ -125,8 +125,10 @@ extension BrowserShellView {
                         let downward = max(vertical, projected)
                         let upward = min(vertical, projected)
                         if downward > 36 {
+                            env.hints.markSeen(.toolbarGestures)
                             setChromeHidden(true)
                         } else if upward < -48 {
+                            env.hints.markSeen(.toolbarGestures)
                             openHomeTab()
                         }
                     }
@@ -431,6 +433,19 @@ extension BrowserShellView {
         case .reload:
             reloadActiveTab()
         case .find:
+            if let hint = activeWebContextualHint {
+                ContextualHintCard(
+                    hint: hint,
+                    usesTopToolbar: usesPadLayout
+                ) {
+                    withAnimation(BrowserMotion.notice(reduceMotion)) {
+                        env.hints.markSeen(hint)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+
             if showFindBar {
                 showFindBar = false
                 findQuery = ""
@@ -561,11 +576,34 @@ extension BrowserShellView {
     ///
     /// An empty one is not inserted at all: there is nothing to draw, and an
     /// overlay with no tool in it would only sit over the page.
+    /// Contextual gesture hint eligible on the active web surface (one at a time).
+    var activeWebContextualHint: ContextualHintKind? {
+        guard !showTabsOverview,
+              !showQRScanner,
+              !omnibox.isEditing,
+              !chromeHidden,
+              !showFindBar,
+              !shell.hasPresentedSheet,
+              !env.overlays.isElementPickerArmed,
+              !showsLiveDownloadBanner,
+              let tab = activeTab,
+              !tab.isHome,
+              !tab.isLoading,
+              !tab.loadState.isFailure else {
+            return nil
+        }
+        return env.hints.eligibleWebShellHint(
+            canShowToolbarHint: true,
+            canShowEdgeSwipeHint: canGoBack
+        )
+    }
+
     var hasFloatingTools: Bool {
         if env.overlays.isElementPickerArmed { return true }
         if showFindBar { return true }
         if showsLiveDownloadBanner { return true }
         if let tab = activeTab, !tab.isHome, tab.serverStatus >= 400 { return true }
+        if activeWebContextualHint != nil { return true }
         return false
     }
 
@@ -617,6 +655,19 @@ extension BrowserShellView {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
+            if let hint = activeWebContextualHint {
+                ContextualHintCard(
+                    hint: hint,
+                    usesTopToolbar: usesPadLayout
+                ) {
+                    withAnimation(BrowserMotion.notice(reduceMotion)) {
+                        env.hints.markSeen(hint)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+
             if showFindBar {
                 FindBar(
                     // The query lives on the shell state machine, which is a
@@ -662,6 +713,7 @@ extension BrowserShellView {
         )
         .animation(BrowserMotion.chrome(reduceMotion), value: showFindBar)
         .animation(BrowserMotion.notice(reduceMotion), value: showsLiveDownloadBanner)
+        .animation(BrowserMotion.notice(reduceMotion), value: activeWebContextualHint)
     }
 
 }

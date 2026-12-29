@@ -36,6 +36,7 @@ struct TabsOverviewView: View {
     var onCardFramesChanged: (([String: CGRect]) -> Void)? = nil
     var onActivateWithHero: ((TabOverviewActivationRequest) -> Void)? = nil
     var onOrientationSettled: (() -> Void)? = nil
+    var hints: ContextualHintStore? = nil
     var onClose: () -> Void
 
     @State private var showPrivateTabs = false
@@ -50,7 +51,6 @@ struct TabsOverviewView: View {
     @Namespace private var modeAnimation
     @FocusState private var searchFieldFocused: Bool
 
-    private static let tabDragSpace = "vela.tabs.overview.drag"
     private static let cardHeaderAllowance: CGFloat = 34
     private static let compactLandscapeCardHeaderAllowance: CGFloat = 26
 
@@ -133,13 +133,6 @@ struct TabsOverviewView: View {
     private var pinnedTabs: [BrowserTabState] { visibleTabs.filter(\.pinned) }
     private var unpinnedTabs: [BrowserTabState] { visibleTabs.filter { !$0.pinned } }
 
-    private var fallbackCanvasSize: CGSize {
-        CGSize(
-            width: max(overviewSize.width, 375),
-            height: max(overviewSize.height - (isRegularWidth ? 110 : 168), 320)
-        )
-    }
-
     var body: some View {
         let _ = env.settings.appLanguage
 
@@ -163,7 +156,6 @@ struct TabsOverviewView: View {
         .onPreferenceChange(TabOverviewSizeKey.self) { size in
             overviewSize = size
         }
-        .coordinateSpace(.named(Self.tabDragSpace))
         .overlay(alignment: .topLeading) {
             tabMenuLayer
         }
@@ -210,7 +202,8 @@ struct TabsOverviewView: View {
                 palette.surface
             } else {
                 Rectangle().fill(.ultraThinMaterial)
-                palette.surface.opacity(0.18)
+                palette.chromeBackground.opacity(0.16)
+                palette.surface.opacity(0.14)
             }
         }
         .opacity(chromeOpacity)
@@ -252,6 +245,19 @@ struct TabsOverviewView: View {
                     .opacity(chromeOpacity)
             } else {
                 deckCarousel
+            }
+
+            if !unpinnedTabs.isEmpty, !isSearching, keyboardInset < 1,
+               hints?.shouldShow(.tabDeckGestures) == true {
+                ContextualHintCard(hint: .tabDeckGestures) {
+                    withAnimation(BrowserMotion.notice(reduceMotion)) {
+                        hints?.markSeen(.tabDeckGestures)
+                    }
+                }
+                .padding(.horizontal, isRegularWidth ? 28 : 16)
+                .padding(.bottom, chromeLayout == .compactPortrait ? 4 : 10)
+                .opacity(chromeOpacity)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
 
             if chromeLayout == .compactPortrait && keyboardInset < 1 {
@@ -868,6 +874,7 @@ struct TabsOverviewView: View {
 
     private func showTabMenu(id: String) {
         guard unpinnedTabs.contains(where: { $0.id == id }) else { return }
+        hints?.markSeen(.tabDeckGestures)
         BrowserHaptics.lightImpact()
         withAnimation(BrowserMotion.jelly(reduceMotion)) {
             menuTabID = id
@@ -996,6 +1003,7 @@ struct TabsOverviewView: View {
     /// Smoothly removes a tab and shifts focus to its right-hand adjacent card
     /// (falling back to left-hand neighbour when closing the rightmost card).
     private func commitCloseTab(id: String) {
+        hints?.markSeen(.tabDeckGestures)
         let orderedIDs = unpinnedTabs.map(\.id)
         let shouldUpdateCenter = centeredDeckTabID == id
         let nextCentered = shouldUpdateCenter

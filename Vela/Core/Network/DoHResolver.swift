@@ -376,10 +376,6 @@ public actor DoHResolver {
         inFlight.removeAll()
     }
 
-    public func currentEndpoint() -> URL {
-        endpointURL
-    }
-
     public func clearCache() {
         cache.removeAll()
     }

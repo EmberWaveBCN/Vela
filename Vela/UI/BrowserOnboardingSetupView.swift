@@ -450,7 +450,12 @@ struct BrowserOnboardingSetupView: View {
                                     env.settings.backgroundStyle = style
                                 }
                             } artwork: {
-                                BackgroundSwatchFill(style: style)
+                                BackgroundSwatchFill(
+                                    style: style,
+                                    forceDark: env.settings.appearanceMode == .dark
+                                        || (env.settings.appearanceMode == .system && colorScheme == .dark),
+                                    palette: palette
+                                )
                             }
                         }
                     }
@@ -725,15 +730,12 @@ struct BrowserOnboardingSetupView: View {
                             .frame(height: 44)
                             .background(palette.controlFill.opacity(0.65), in: Capsule())
                     }
-                    if step.isLast {
-                        secondaryTourButton(height: 44)
-                    }
                     primaryButton(minHeight: 44)
                 }
             } else {
                 primaryButton(minHeight: 50)
                 if step.isLast {
-                    secondaryTourButton(height: 42)
+                    contextualHintFootnote
                 }
                 backButton
             }
@@ -801,29 +803,19 @@ struct BrowserOnboardingSetupView: View {
         .buttonStyle(JellyPressButtonStyle())
     }
 
-    private func secondaryTourButton(height: CGFloat) -> some View {
-        Button {
-            BrowserHaptics.lightImpact()
-            onComplete(.openGestureGuide)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "book.pages.fill")
-                    .font(.caption.weight(.semibold))
-                Text("顺便看看手势指南")
-                    .font(.subheadline.weight(.semibold))
-            }
-            .foregroundStyle(palette.accent)
-            .frame(maxWidth: .infinity, minHeight: height)
-            .background(
-                palette.accent.opacity(colorScheme == .dark ? 0.18 : 0.11),
-                in: Capsule()
-            )
-            .overlay {
-                Capsule()
-                    .strokeBorder(palette.accent.opacity(0.24), lineWidth: 0.7)
-            }
+    private var contextualHintFootnote: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "sparkles")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(palette.accent)
+            Text("手势与使用技巧将在你体验各功能时适时轻提示")
+                .font(.caption)
+                .foregroundStyle(palette.secondaryText)
+                .multilineTextAlignment(.center)
         }
-        .buttonStyle(JellyPressButtonStyle())
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(palette.controlFill.opacity(0.55), in: Capsule())
     }
 
     private var backButton: some View {
@@ -843,7 +835,7 @@ struct BrowserOnboardingSetupView: View {
     // MARK: - Helpers
 
     private var cardSurfaceFill: Color {
-        Color(uiColor: .secondarySystemGroupedBackground).opacity(colorScheme == .dark ? 0.82 : 0.90)
+        palette.card.opacity(colorScheme == .dark ? 0.86 : 0.92)
     }
 
     private func onboardingCard<Content: View>(

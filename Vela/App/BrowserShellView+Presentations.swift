@@ -180,7 +180,8 @@ extension BrowserShellView {
                     }
                 },
                 activeDownloadCount: activeWindowDownloads.count,
-                downloadProgress: activeDownloadAggregateProgress
+                downloadProgress: activeDownloadAggregateProgress,
+                hints: env.hints
             )
             .environment(env)
             .environment(\.locale, activeLocale)

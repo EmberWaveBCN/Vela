@@ -175,12 +175,12 @@ struct SettingsChoiceCard<Graphic: View>: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
             .padding(.horizontal, 8)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
+            .background(palette.card, in: shape)
             .overlay {
                 if isSelected {
                     shape.strokeBorder(resolvedAccent, lineWidth: 2)
-                } else if contrast == .increased {
-                    shape.strokeBorder(palette.cardStroke, lineWidth: 1)
+                } else if contrast == .increased || palette.visualStyle.surface == .paper {
+                    shape.strokeBorder(palette.cardStroke, lineWidth: contrast == .increased ? 1 : 0.6)
                 }
             }
             .animation(BrowserMotion.press(reduceMotion), value: isSelected)
@@ -261,12 +261,12 @@ struct SettingsSelectionChip: View {
                 .frame(maxWidth: .infinity, minHeight: 40)
                 .padding(.horizontal, 8)
                 .background(
-                    isSelected ? palette.accent : Color(uiColor: .secondarySystemGroupedBackground),
+                    isSelected ? palette.accent : palette.card,
                     in: shape
                 )
                 .overlay {
-                    if !isSelected && contrast == .increased {
-                        shape.strokeBorder(palette.cardStroke, lineWidth: 1)
+                    if !isSelected && (contrast == .increased || palette.visualStyle.surface == .paper) {
+                        shape.strokeBorder(palette.cardStroke, lineWidth: contrast == .increased ? 1 : 0.6)
                     }
                 }
                 .animation(BrowserMotion.press(reduceMotion), value: isSelected)
@@ -381,10 +381,10 @@ struct SettingsMetricStrip: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
+        .background(palette.card, in: shape)
         .overlay {
-            if contrast == .increased {
-                shape.strokeBorder(palette.cardStroke, lineWidth: 1)
+            if contrast == .increased || palette.visualStyle.surface == .paper {
+                shape.strokeBorder(palette.cardStroke, lineWidth: contrast == .increased ? 1 : 0.6)
             }
         }
     }
@@ -498,10 +498,10 @@ struct SettingsActionTile: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
+            .background(palette.card, in: shape)
             .overlay {
-                if contrast == .increased {
-                    shape.strokeBorder(palette.cardStroke, lineWidth: 1)
+                if contrast == .increased || palette.visualStyle.surface == .paper {
+                    shape.strokeBorder(palette.cardStroke, lineWidth: contrast == .increased ? 1 : 0.6)
                 }
             }
             .contentShape(shape)

@@ -30,10 +30,17 @@ struct OmniboxSearchPageView: View {
     /// the page sits inside the safe area. The keyboard's occlusion is measured
     /// from the window's bottom, so this much of it is already below the page.
     var bottomGap: CGFloat = 0
+    /// Contextual hint store injected by the live shell.
+    var hints: ContextualHintStore? = nil
 
     @Environment(\.browserPalette) private var palette
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var showsEngineSwitchHint: Bool {
+        guard let hints, hints.shouldShow(.searchEngineSwitch) else { return false }
+        return viewModel.selectableEngines.count > 1 && viewModel.text.isEmpty
+    }
 
     var body: some View {
         // The field is an overlay pinned to the top gap, and the list begins
@@ -43,9 +50,19 @@ struct OmniboxSearchPageView: View {
         // sibling. This is the layout that must hold on every keyboard shape,
         // including the floating iPad keyboard in the report.
         ZStack(alignment: .top) {
-            VStack(spacing: 0) {
+            VStack(spacing: 10) {
                 Color.clear
                     .frame(height: topGap + BrowserChrome.barHeight + 14)
+
+                if showsEngineSwitchHint {
+                    ContextualHintCard(hint: .searchEngineSwitch) {
+                        withAnimation(BrowserMotion.notice(reduceMotion)) {
+                            hints?.markSeen(.searchEngineSwitch)
+                        }
+                    }
+                    .padding(.horizontal, BrowserChrome.sideInset + 6)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                }
 
                 if cardMaxHeight > 0 {
                     OmniboxSuggestionListView(
@@ -63,6 +80,7 @@ struct OmniboxSearchPageView: View {
             // The list column, not the page, ends above a docked keyboard.
             // The field is an overlay and never moves with the keyboard.
             .padding(.bottom, max(0, keyboardHeight - bottomGap))
+            .animation(BrowserMotion.notice(reduceMotion), value: showsEngineSwitchHint)
 
             fieldRowInGlassContainer
                 .padding(.top, topGap)
@@ -154,7 +172,10 @@ struct OmniboxSearchPageView: View {
             ForEach(engines) { engine in
                 Toggle(isOn: Binding(
                     get: { engine.id == active.id },
-                    set: { _ in viewModel.switchEngine(to: engine) }
+                    set: { _ in
+                        hints?.markSeen(.searchEngineSwitch)
+                        viewModel.switchEngine(to: engine)
+                    }
                 )) {
                     SearchEngineMenuLabel(engine: engine)
                 }

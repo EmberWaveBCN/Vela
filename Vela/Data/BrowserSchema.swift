@@ -18,23 +18,11 @@
 import Foundation
 
 public enum BrowserSchema {
-    /// The current schema version.
-    ///
-    /// The ladder keeps the numbering of the schema it derived from rather than
-    /// restarting at 1, so a database written by another build of this lineage
-    /// can be compared against this one directly. Additions live above this
-    /// number.
-    public static let currentSchemaVersion = 7
-
-    /// The first version this schema ever shipped.
-    public static let initialSchemaVersion = 1
-
     /// The first revision above the derived baseline. Introduces the iOS-native
     /// tables.
     public static let velaSchemaVersion = 15
 
     public static let stateTable = "browser_schema_state"
-    public static let bookmarksTable = "bookmarks"
     public static let bookmarkRootsTable = "bookmark_roots"
     public static let bookmarkNodesTable = "bookmark_nodes"
     public static let bookmarkOrdersTable = "bookmark_orders"

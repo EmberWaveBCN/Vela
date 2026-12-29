@@ -343,8 +343,6 @@ public final class BrowserWebCoordinator: NSObject {
             handleMediaFullscreenMessage(message, webView: webView)
         case .userScript:
             handleUserScriptMessage(message, tab: tab, webView: webView)
-        case .console:
-            handleConsoleMessage(message, tab: tab)
         case .none:
             break
         }
@@ -502,21 +500,7 @@ public final class BrowserWebCoordinator: NSObject {
     /// an inbound write is applied and the page's own copy is already up to date.
 
 
-    func handleConsoleMessage(_ message: WKScriptMessage, tab: BrowserTabState) {
-        // Console output is intentionally dropped. There is no element inspector
-        // to read it, and buffering every console line of every page is a memory
-        // cost with no reader.
-    }
-
     // MARK: - External navigation
-
-    /// Schemes whose only job is to leave the browser.
-    ///
-    /// A `tel:` or `mailto:` link that quietly did nothing would itself be a
-    /// broken link, so these keep whatever policy the user configured.
-    static let handoffSchemes: Set<String> = [
-        "tel", "mailto", "sms", "facetime", "itms-apps", "maps", "applemaps"
-    ]
 
     /// Decides whether a non-`http(s)` navigation should leave the browser.
     ///

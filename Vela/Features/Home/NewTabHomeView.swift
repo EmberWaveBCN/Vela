@@ -42,6 +42,8 @@ struct NewTabHomeView: View {
     /// scrolls, and its bounce reports offsets that return to zero — so its
     /// drags are what the command bar listens to.
     var onChromeSwipe: ((CGFloat) -> Void)? = nil
+    /// Contextual hint store injected by the live shell.
+    var hints: ContextualHintStore? = nil
     /// The tile being edited, and whether the sheet is creating a new one.
     @State private var editingFavorite: HomeFavorite?
     @State private var showingNewFavorite = false
@@ -94,6 +96,15 @@ struct NewTabHomeView: View {
                     if favorites.isEmpty {
                         emptyHome
                     } else {
+                        if !isPrivate, favorites.count >= 2, hints?.shouldShow(.homeFavoritesDrag) == true {
+                            ContextualHintCard(hint: .homeFavoritesDrag) {
+                                withAnimation(BrowserMotion.notice(reduceMotion)) {
+                                    hints?.markSeen(.homeFavoritesDrag)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                        }
                         favoritesShelf
                     }
                 }
@@ -209,11 +220,23 @@ struct NewTabHomeView: View {
             .buttonStyle(JellyPressButtonStyle())
             .hoverEffect(.highlight)
         }
-        .shadow(color: homeTextShadow, radius: 8, y: 1)
+        .padding(.vertical, BrowserSpacing.page)
+        .padding(.horizontal, BrowserSpacing.regular)
+        .background {
+            if backgroundImage != nil {
+                RoundedRectangle(cornerRadius: BrowserRadius.sheet, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: BrowserRadius.sheet, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7)
+                    }
+                    .padding(.vertical, BrowserSpacing.regular)
+            }
+        }
+        .shadow(color: backgroundImage != nil ? .clear : homeTextShadow, radius: 8, y: 1)
         .frame(maxWidth: .infinity)
         .onTapGesture { onChromeSwipe?(60) }
         .simultaneousGesture(chromeSwipeGesture)
-        .padding(.vertical, BrowserSpacing.page)
     }
 
     // MARK: - Add door
@@ -651,6 +674,7 @@ struct NewTabHomeView: View {
 
     private func showFavoriteMenu(id: String) {
         guard favorites.contains(where: { $0.id == id }) else { return }
+        hints?.markSeen(.homeFavoritesDrag)
         suppressFavoriteTap = true
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         withAnimation(BrowserMotion.jelly(reduceMotion)) {
@@ -663,6 +687,7 @@ struct NewTabHomeView: View {
               let index = favorites.firstIndex(where: { $0.id == favorite.id }),
               let center = favoriteSlotCenter(at: index),
               let geometry = favoriteGridGeometry else { return }
+        hints?.markSeen(.homeFavoritesDrag)
         favoriteDragStartCenter = center
         favoriteDragStartSize = CGSize(
             width: geometry.cellWidth,

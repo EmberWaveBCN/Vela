@@ -59,14 +59,6 @@ enum TabOverviewLayoutMode: String, CaseIterable, Equatable {
 }
 
 enum TabOverviewMetrics {
-    struct HorizontalCardSizing: Equatable {
-        var rows: Int
-        var cardWidth: CGFloat
-        var faceHeight: CGFloat
-        var cellHeight: CGFloat
-        var aspect: CGFloat
-    }
-
     struct DeckCardSizing: Equatable {
         var cardWidth: CGFloat
         var faceHeight: CGFloat
@@ -126,37 +118,6 @@ enum TabOverviewMetrics {
             return availableHeight >= 520 ? 2 : 1
         }
         return availableHeight >= 380 ? 2 : 1
-    }
-
-    /// Computes horizontal grid card dimensions so cards keep a screen-matched
-    /// proportion, fill the vertical space cleanly across `rows`, and allow
-    /// adjacent columns to peek in horizontally.
-    static func horizontalCardSizing(
-        availableSize: CGSize,
-        containerSize: CGSize,
-        isRegularWidth: Bool,
-        rowSpacing: CGFloat,
-        verticalPadding: CGFloat,
-        titleAllowance: CGFloat
-    ) -> HorizontalCardSizing {
-        let rows = rowCount(availableHeight: availableSize.height, isRegularWidth: isRegularWidth)
-        let aspect = cardAspect(containerSize: containerSize, isRegularWidth: isRegularWidth)
-        let usableHeight = max(140, availableSize.height - verticalPadding - rowSpacing * CGFloat(rows - 1))
-        let rawCellHeight = usableHeight / CGFloat(rows)
-        let rawFaceHeight = max(100, rawCellHeight - titleAllowance)
-        let maxCardWidth = availableSize.width > 1
-            ? availableSize.width * (isRegularWidth ? 0.44 : 0.74)
-            : 220
-        let cardWidth = min(max(124, rawFaceHeight * aspect), max(124, maxCardWidth))
-        let faceHeight = cardWidth / max(aspect, 0.1)
-        let cellHeight = faceHeight + titleAllowance
-        return HorizontalCardSizing(
-            rows: rows,
-            cardWidth: cardWidth,
-            faceHeight: faceHeight,
-            cellHeight: cellHeight,
-            aspect: aspect
-        )
     }
 
     /// Single-row App Switcher deck sizing: generous cards with symmetric

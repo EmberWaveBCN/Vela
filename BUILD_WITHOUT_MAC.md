@@ -20,7 +20,7 @@ GitHub Actions 的 macOS 机器        →   编译出未签名的 IPA
 1. 把 `VelaBrowserIOS/` 推到一个 GitHub 仓库
 
    ```bash
-   cd G:/ClaudeWork/VelaBrowserIOS
+   cd VelaBrowserIOS
    git init
    git add .
    git commit -m "Vela: iOS 浏览器"
@@ -42,7 +42,7 @@ GitHub Actions 的 macOS 机器        →   编译出未签名的 IPA
 
 > **免费额度**：公开仓库的 macOS runner 完全免费。私有仓库用免费账户的 2000 分钟/月，但 macOS 按 **10 倍** 计费——也就是一次 6 分钟的构建吃掉 60 分钟额度，一个月大约能跑 33 次。够个人用，但别没事就点。加了单元测试那一环之后，一次运行大约 12 分钟。
 
-工作流里 `runs-on: macos-15` 是有意选的：工程用的是 Xcode 16 的文件系统同步组格式，更早的 Xcode 打不开。
+工作流默认 `macos-26-intel`（Xcode 26），手动触发时可改选 `macos-15` 等镜像；工程用的是 Xcode 16 的文件系统同步组格式，更早的 Xcode 打不开。
 
 ### 第二步：用 Sideloadly 装到 iPhone
 
@@ -117,7 +117,7 @@ GitHub Actions 的 macOS 机器        →   编译出未签名的 IPA
 
 **装上了但网页打不开**：先检查手机能否正常上网（打开设置里的浏览器或微信里的链接试试）。如果网络正常、只有 Vela 打不开，按顺序看：地址栏里输入的是不是完整地址；页面上的错误提示里写的是哪一类失败（"找不到该网站"是 DNS，"无法连接到服务器"是对方没响应，"系统阻止了不安全的连接"是明文 HTTP 被拦）。
 
-**编译失败**：先看 Actions 的构建日志。如果报的是 SDK/API 不存在（比如 `WKDownload.progress`），说明 runner 上的 Xcode 比预期旧，把工作流里的 `macos-15` 改成更新的镜像再试。
+**编译失败**：先看 Actions 的构建日志。如果报的是 SDK/API 不存在（比如 `WKDownload.progress`），说明 runner 上的 Xcode 比预期旧，把工作流的 runner 改成更新的镜像再试。
 
 ---
 
@@ -126,11 +126,3 @@ GitHub Actions 的 macOS 机器        →   编译出未签名的 IPA
 **不要指望这条路**。带用户脚本的浏览器基本过不了审核——App Store 审核指南 2.5.2 禁止应用下载并执行会改变应用功能的代码，用户脚本正好是这件事。这也是为什么 iOS 上所有带用户脚本的浏览器（Stay、Userscripts）都只能在 App Store 上以受限形式存在，完整功能版本走侧载。
 
 再加上 GPL-3.0 与 App Store 的条款本身就有冲突（GPL 要求用户能自由重新分发，App Store 的 DRM 和签名限制与之矛盾），这个移植本质上就是一个自用项目。
-
-## 实现状态
-
-当前源码版本为 4.4 / Build 118，最低 iOS 17；工程最低 Xcode 16，CI 请求 macos-26。更新说明见 `RELEASE_4.4.118.md`。
-下载仍由进程 DownloadService 调度，任务与确认提示记录窗口归属；私密下载还记录会话 UUID。每窗口派生自身私密列表，结束会话仅撤销本窗口本会话，启动时清理旧私密下载。
-数据库建表/补字段/版本更新在同一事务内；迁移失败回滚、未来版本拒绝，不重置原数据。普通/私密标签持久化偏好保留现有行为，不声称私密标签从不落盘。
-NavigationLog 默认关闭，仅记录调用方事件；recordHang 不提供实际检测，没有 MetricKit/MainThreadHangMonitor 或系统崩溃采集。无自动上传。
-既有 CI 的 build 保持 needs: test，iPhone 与 iPad 都成功才打包。工作分支构建，禁止把历史基线或静态检查当作本轮测试通过。以最终 ReleaseReport 为实际结果；UI/真机/Instruments 未验证。

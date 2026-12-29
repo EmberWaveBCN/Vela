@@ -267,17 +267,6 @@ public final class WebPageOverlays {
         queuedPrompts = remaining
     }
 
-    public func cancelAllQueuedPrompts() {
-        promoteTask?.cancel()
-        promoteTask = nil
-        let pending = queuedPrompts
-        queuedPrompts.removeAll()
-        for entry in pending {
-            entry.timeoutTask.cancel()
-            entry.kind.cancelSafely()
-        }
-    }
-
     private func installImmediately(_ kind: QueuedPromptKind) {
         switch kind {
         case let .javascriptAlert(dialog, box):

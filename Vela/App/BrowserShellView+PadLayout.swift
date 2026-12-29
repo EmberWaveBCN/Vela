@@ -153,8 +153,10 @@ extension BrowserShellView {
                     // flick lands the same way a long drag does.
                     let projected = value.predictedEndTranslation.height
                     if min(vertical, projected) < -48 {
+                        env.hints.markSeen(.toolbarGestures)
                         setChromeHidden(true)
                     } else if max(vertical, projected) > 48 {
+                        env.hints.markSeen(.toolbarGestures)
                         openHomeTab()
                     }
                 }

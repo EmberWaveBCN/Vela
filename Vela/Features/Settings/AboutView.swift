@@ -24,6 +24,7 @@ struct AboutView: View {
     @State private var showsWelcome = false
     @State private var showsOnboardingSetup = false
     @State private var presentedRelease: PresentedRelease?
+    @State private var hintResetToast: String?
 
     private struct PresentedRelease: Identifiable {
         let id = UUID()
@@ -76,9 +77,13 @@ struct AboutView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 18)
                 .background(
-                    Color(uiColor: .secondarySystemGroupedBackground),
+                    palette.card,
                     in: RoundedRectangle(cornerRadius: 18, style: .continuous)
                 )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(palette.cardStroke, lineWidth: 0.6)
+                }
                 .listRowInsets(EdgeInsets(top: 6, leading: 4, bottom: 4, trailing: 4))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -96,23 +101,36 @@ struct AboutView: View {
 
             // MARK: Onboarding & Guide
             Section {
-                LazyVGrid(columns: twoColumns, spacing: 10) {
-                    SettingsActionTile(
-                        title: String(localized: "初始设置", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale),
-                        subtitle: String(localized: "语言、外观与搜索", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale),
-                        symbol: "slider.horizontal.3",
-                        tint: palette.accent
-                    ) {
-                        showsOnboardingSetup = true
+                VStack(spacing: 10) {
+                    LazyVGrid(columns: twoColumns, spacing: 10) {
+                        SettingsActionTile(
+                            title: String(localized: "初始设置", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale),
+                            subtitle: String(localized: "语言、外观与搜索", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale),
+                            symbol: "slider.horizontal.3",
+                            tint: palette.accent
+                        ) {
+                            showsOnboardingSetup = true
+                        }
+
+                        SettingsActionTile(
+                            title: String(localized: "使用指南", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale),
+                            subtitle: String(localized: "完整功能演示", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale),
+                            symbol: "book.pages.fill",
+                            tint: Color(uiColor: .systemIndigo)
+                        ) {
+                            showsWelcome = true
+                        }
                     }
 
                     SettingsActionTile(
-                        title: String(localized: "使用指南", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale),
-                        subtitle: String(localized: "重温功能引导", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale),
-                        symbol: "book.pages.fill",
-                        tint: Color(uiColor: .systemIndigo)
+                        title: String(localized: "重置场景提示", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale),
+                        subtitle: String(localized: "在搜索、标签页、主页和菜单中重新显示动画小提示", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale),
+                        symbol: "sparkles",
+                        tint: Color(uiColor: .systemTeal)
                     ) {
-                        showsWelcome = true
+                        env.hints.resetAll()
+                        BrowserHaptics.success()
+                        hintResetToast = String(localized: "已重置场景提示，使用各功能时将重新提醒", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale)
                     }
                 }
                 .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
@@ -164,6 +182,7 @@ struct AboutView: View {
         .navigationTitle("关于")
         .navigationBarTitleDisplayMode(.inline)
         .settingsList()
+        .browserToast($hintResetToast)
         .sheet(isPresented: $showsOnboardingSetup) {
             BrowserOnboardingSetupView { completion in
                 showsOnboardingSetup = false
@@ -271,7 +290,7 @@ struct AboutView: View {
                     }
                     .padding(14)
                     .background(
-                        Color(uiColor: .secondarySystemGroupedBackground),
+                        palette.card,
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                     )
 
@@ -399,7 +418,7 @@ struct AboutView: View {
                 .padding(16)
                 .background {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                        .fill(palette.card)
                         .overlay {
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .fill(
@@ -427,7 +446,7 @@ struct AboutView: View {
                     }
                     .padding(14)
                     .background(
-                        Color(uiColor: .secondarySystemGroupedBackground),
+                        palette.card,
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                     )
 

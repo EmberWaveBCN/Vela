@@ -343,26 +343,76 @@ struct BrowserPalette: Equatable, Identifiable, Sendable {
     }
 
     private static let designerPalettes: [BrowserPalette] = [
-        designed("iris", "鸢尾紫", accent: 0x683BB6, bright: 0xC5A6FF, light: 0xFCFAFF, dark: 0x171222),
-        designed("jade", "翡翠绿", accent: 0x087363, bright: 0x68DEBC, light: 0xF7FFFC, dark: 0x0D201C),
-        designed("amber", "琥珀金", accent: 0x965013, bright: 0xF6C66B, light: 0xFFFCF5, dark: 0x241C10),
-        designed("rose", "玫瑰粉", accent: 0xA32E62, bright: 0xFFA3C9, light: 0xFFFAFC, dark: 0x25131D),
-        designed("cobalt", "钴蓝", accent: 0x224FC5, bright: 0x96BAFF, light: 0xF8FBFF, dark: 0x101A30),
-        designed("slate", "石墨灰", accent: 0x46596B, bright: 0xB5CEDF, light: 0xFAFCFD, dark: 0x141B22)
+        designed(
+            "iris", "鸢尾紫",
+            accent: 0x683BB6, bright: 0xC5A6FF,
+            lightSurface: 0xFCFAFF, lightChrome: 0xF3EEFB, lightCard: 0xFFFFFF,
+            darkSurface: 0x140F1F, darkChrome: 0x1C162B, darkCard: 0x241D36
+        ),
+        designed(
+            "jade", "翡翠绿",
+            accent: 0x087363, bright: 0x68DEBC,
+            lightSurface: 0xF6FFFC, lightChrome: 0xEBF7F3, lightCard: 0xFFFFFF,
+            darkSurface: 0x0B1B17, darkChrome: 0x122621, darkCard: 0x18312B
+        ),
+        designed(
+            "amber", "琥珀金",
+            accent: 0x965013, bright: 0xF6C66B,
+            lightSurface: 0xFFFCF5, lightChrome: 0xF8F1E3, lightCard: 0xFFFFFF,
+            darkSurface: 0x1D160D, darkChrome: 0x261D12, darkCard: 0x302517
+        ),
+        designed(
+            "rose", "玫瑰粉",
+            accent: 0xA32E62, bright: 0xFFA3C9,
+            lightSurface: 0xFFFAFC, lightChrome: 0xF9EDF3, lightCard: 0xFFFFFF,
+            darkSurface: 0x1E0F17, darkChrome: 0x281520, darkCard: 0x331C29
+        ),
+        designed(
+            "cobalt", "钴蓝",
+            accent: 0x224FC5, bright: 0x96BAFF,
+            lightSurface: 0xF7FAFF, lightChrome: 0xEDF3FC, lightCard: 0xFFFFFF,
+            darkSurface: 0x0D1628, darkChrome: 0x142038, darkCard: 0x1B2947
+        ),
+        designed(
+            "slate", "石墨灰",
+            accent: 0x46596B, bright: 0xB5CEDF,
+            lightSurface: 0xF9FBFC, lightChrome: 0xEFF3F6, lightCard: 0xFFFFFF,
+            darkSurface: 0x11171D, darkChrome: 0x182028, darkCard: 0x202A34
+        )
     ]
 
-    private static func designed(_ id: String, _ name: String, accent: UInt32, bright: UInt32,
-                                 light: UInt32, dark: UInt32) -> BrowserPalette {
+    private static func designed(
+        _ id: String,
+        _ name: String,
+        accent: UInt32,
+        bright: UInt32,
+        lightSurface: UInt32,
+        lightChrome: UInt32,
+        lightCard: UInt32,
+        darkSurface: UInt32,
+        darkChrome: UInt32,
+        darkCard: UInt32
+    ) -> BrowserPalette {
         func tokens(_ isDark: Bool) -> BrowserColorTokens {
             let a = Color(velaHex: isDark ? bright : accent)
-            let surface = Color(velaHex: isDark ? dark : light)
+            let surface = Color(velaHex: isDark ? darkSurface : lightSurface)
+            let chrome = Color(velaHex: isDark ? darkChrome : lightChrome)
+            let card = Color(velaHex: isDark ? darkCard : lightCard)
             let ink = Color(velaHex: isDark ? 0xF4F6FA : 0x18212D)
-            return BrowserColorTokens(accent: a, chrome: surface, surface: surface,
-                card: Color(velaHex: isDark ? 0x26313D : 0xFFFFFF),
-                cardStroke: ink.opacity(isDark ? 0.20 : 0.13), separator: ink.opacity(0.15),
-                primaryText: ink, secondaryText: Color(velaHex: isDark ? 0xB9C4D0 : 0x4F5D6B),
-                controlFill: ink.opacity(isDark ? 0.10 : 0.06), rowHighlight: a.opacity(0.16),
-                matchHighlight: a.opacity(0.20), onAccent: Color(velaHex: isDark ? 0x111A23 : 0xFFFFFF))
+            return BrowserColorTokens(
+                accent: a,
+                chrome: chrome,
+                surface: surface,
+                card: card,
+                cardStroke: ink.opacity(isDark ? 0.16 : 0.11),
+                separator: ink.opacity(isDark ? 0.14 : 0.11),
+                primaryText: ink,
+                secondaryText: Color(velaHex: isDark ? 0xB9C4D0 : 0x4F5D6B),
+                controlFill: ink.opacity(isDark ? 0.11 : 0.06),
+                rowHighlight: a.opacity(isDark ? 0.22 : 0.15),
+                matchHighlight: a.opacity(isDark ? 0.25 : 0.18),
+                onAccent: Color(velaHex: isDark ? 0x111A23 : 0xFFFFFF)
+            )
         }
         return BrowserPalette(id: id, displayName: name, light: tokens(false), dark: tokens(true))
     }

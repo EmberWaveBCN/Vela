@@ -62,11 +62,6 @@ extension BrowserShellView {
         nonmutating set { newValue ? shell.present(.menu) : shell.dismiss(.menu) }
     }
 
-    var showAddBookmarkChoice: Bool {
-        get { shell.isPresented(.addBookmarkChoice) }
-        nonmutating set { newValue ? shell.present(.addBookmarkChoice) : shell.dismiss(.addBookmarkChoice) }
-    }
-
     var showShareSheet: Bool {
         get { shell.isPresented(.share) }
         nonmutating set { newValue ? shell.present(.share) : shell.dismiss(.share) }

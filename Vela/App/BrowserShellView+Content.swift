@@ -50,7 +50,8 @@ extension BrowserShellView {
                 keyboardHeight: keyboardHeight,
                 cardMaxHeight: searchPageCardHeight,
                 topGap: searchPageTopGap,
-                bottomGap: shellBottomGap
+                bottomGap: shellBottomGap,
+                hints: env.hints
             )
             .ignoresSafeArea(.keyboard)
             .transition(.opacity)
@@ -173,7 +174,8 @@ extension BrowserShellView {
                                         } else if translation > 48 {
                                             setChromeHidden(false)
                                         }
-                                    }
+                                    },
+                                    hints: env.hints
                                 )
                             }
                         }
@@ -199,7 +201,6 @@ extension BrowserShellView {
                                 onGoBack: {
                                     env.webCoordinator.goBack()
                                 },
-                                onCopyAddress: {},
                                 onHome: { goHome(tab) }
                             )
                         )

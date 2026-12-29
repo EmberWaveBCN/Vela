@@ -3,20 +3,6 @@ import UIKit
 import WebKit
 
 extension BrowserShellView {
-    /// The tallest the suggestion card may grow.
-    ///
-    /// Measured from the card's bottom edge (just above the command bar) up to
-    /// the keyboard: a card that ignored the keyboard would put its last rows
-    /// where they can never be tapped, which is the "list cut off" failure this
-    /// budget exists to prevent. The card still sizes to its content — this is
-    /// only the ceiling.
-    var omniboxCardHeight: CGFloat {
-        let screenHeight = safeRectHeight + safeTop + safeBottom
-        let spaceAboveBar = screenHeight - keyboardHeight
-            - safeBottom - BrowserChrome.barHeight - BrowserChrome.barGap - 6
-        return min(max(200, spaceAboveBar), BrowserMetrics.omniboxCardMaxHeight)
-    }
-
     var omniboxPlaceholder: String {
         String(localized: "搜索或输入网址", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale)
     }

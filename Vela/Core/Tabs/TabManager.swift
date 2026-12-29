@@ -1268,52 +1268,6 @@ public final class TabManager {
         ) {}
     }
 
-    // MARK: - Audio state
-
-    public func setAudible(_ audible: Bool, id: String) {
-        tab(id: id)?.audible = audible
-    }
-
-    public func setMuted(_ muted: Bool, id: String) {
-        guard let tab = tab(id: id) else { return }
-        tab.muted = muted
-
-        guard let webView = webViews[id] else { return }
-        if muted {
-            // `WKWebView` has no per-view mute API; the public options are
-            // inline playback and the audio session, neither of which is
-            // per-tab. Muting is therefore done in the page, which is also what
-            // makes it reversible and what keeps a second tab's audio playing.
-            webView.evaluateJavaScript(Self.muteAllMediaScript)
-        } else {
-            webView.evaluateJavaScript(Self.unmuteAllMediaScript)
-        }
-    }
-
-    /// Silences every media element and keeps new ones silenced.
-    private static let muteAllMediaScript = """
-    (function () {
-      if (window.__velaMediaMuteInstalled) { return; }
-      window.__velaMediaMuteInstalled = true;
-      var elements = document.querySelectorAll('video, audio');
-      for (var i = 0; i < elements.length; i++) { elements[i].muted = true; }
-      // A site can attach media after load, so the property is also overridden
-      // rather than only applied to what exists now.
-      var nativePlay = HTMLMediaElement.prototype.play;
-      HTMLMediaElement.prototype.play = function () {
-        try { this.muted = true; } catch (_error) {}
-        return nativePlay.apply(this, arguments);
-      };
-    })();
-    """
-
-    private static let unmuteAllMediaScript = """
-    (function () {
-      var elements = document.querySelectorAll('video, audio');
-      for (var i = 0; i < elements.length; i++) { elements[i].muted = false; }
-    })();
-    """
-
     // MARK: - Persistence
 
     /// Drops every retained trace of the strip for 不保留标签页.

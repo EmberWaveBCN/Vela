@@ -1,0 +1,290 @@
+name: Build macOS (Mac Catalyst)
+
+# Builds Vela as a Mac Catalyst desktop app on a GitHub-hosted macOS runner,
+# ad-hoc signs it for Apple Silicon and Intel Macs, and packages both a
+# drag-to-Applications .dmg and a .zip archive.
+#
+# Because the bundle is ad-hoc signed (no paid Apple Developer ID / notarization),
+# macOS Gatekeeper may quarantine downloaded copies on first launch. Dragging
+# Vela.app into /Applications and running `xattr -cr /Applications/Vela.app`
+# (or approving it in System Settings -> Privacy & Security) lets it launch.
+
+on:
+  push:
+    branches: [main, 'feature/**']
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: "Build configuration"
+        required: true
+        default: Release
+        type: choice
+        options:
+          - Release
+          - Debug
+      runner:
+        description: "Runner image. macos-26-intel (default) and macos-26 ship Xcode 26; macos-15-intel and macos-15 ship Xcode 16."
+        required: true
+        default: macos-26-intel
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-26
+          - macos-15-intel
+          - macos-15
+      archs:
+        description: "Target macOS architectures"
+        required: true
+        default: universal
+        type: choice
+        options:
+          - universal
+          - arm64
+          - x86_64
+      publish_release:
+        description: "Upload the built macOS .dmg and .zip to GitHub Releases"
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: "Optional tag name for manual Release (defaults to v<version>, e.g. v4.4.119)"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  build-macos:
+    name: Build Vela for macOS (Mac Catalyst)
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      dmg_name: ${{ steps.package.outputs.dmg_name }}
+      zip_name: ${{ steps.package.outputs.zip_name }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Build Mac Catalyst app
+        working-directory: .
+        env:
+          BUILD_CONFIG: ${{ inputs.configuration || 'Release' }}
+          ARCH_CHOICE: ${{ inputs.archs || 'universal' }}
+        run: |
+          set -euo pipefail
+          case "$ARCH_CHOICE" in
+            universal) BUILD_ARCHS="arm64 x86_64" ;;
+            arm64)     BUILD_ARCHS="arm64" ;;
+            x86_64)    BUILD_ARCHS="x86_64" ;;
+            *)
+              echo "::error::Unsupported arch choice: $ARCH_CHOICE"
+              exit 1
+              ;;
+          esac
+
+          echo "Building Mac Catalyst ($BUILD_CONFIG) for architectures: $BUILD_ARCHS"
+          xcodebuild \
+            -project Vela.xcodeproj \
+            -scheme Vela \
+            -configuration "$BUILD_CONFIG" \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -derivedDataPath build-macos \
+            SUPPORTS_MACCATALYST=YES \
+            ARCHS="$BUILD_ARCHS" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Ad-hoc sign and package .dmg and .zip
+        id: package
+        working-directory: .
+        env:
+          BUILD_CONFIG: ${{ inputs.configuration || 'Release' }}
+          ARCH_CHOICE: ${{ inputs.archs || 'universal' }}
+          MANUAL_TAG: ${{ inputs.release_tag || '' }}
+        run: |
+          set -euo pipefail
+          APP_PATH="build-macos/Build/Products/${BUILD_CONFIG}-maccatalyst/Vela.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "::error::Mac Catalyst app bundle not found at $APP_PATH"
+            find build-macos/Build/Products -maxdepth 3 -name '*.app' || true
+            exit 1
+          fi
+
+          INFO_PLIST="$APP_PATH/Contents/Info.plist"
+          python3 Scripts/validate_release_version.py "$INFO_PLIST"
+          python3 Scripts/validate_localizations.py "$APP_PATH"
+
+          echo "Built binary architectures:"
+          lipo -info "$APP_PATH/Contents/MacOS/Vela"
+
+          VERSION=$(python3 -c '
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              info = plistlib.load(f)
+          print(str(info["CFBundleShortVersionString"]) + "." + str(info["CFBundleVersion"]))
+          ' "$INFO_PLIST")
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RELEASE_VERSION="${GITHUB_REF_NAME#v}"
+          elif [ -n "$MANUAL_TAG" ]; then
+            RELEASE_VERSION="${MANUAL_TAG#v}"
+          else
+            RELEASE_VERSION="$VERSION"
+          fi
+
+          DMG_NAME="Vela-${RELEASE_VERSION}-macos-${ARCH_CHOICE}.dmg"
+          ZIP_NAME="Vela-${RELEASE_VERSION}-macos-${ARCH_CHOICE}.zip"
+
+          STAGE_DIR=$(mktemp -d)
+          trap 'rm -rf "$STAGE_DIR"' EXIT
+          mkdir -p "$STAGE_DIR/dmg"
+          ditto "$APP_PATH" "$STAGE_DIR/dmg/Vela.app"
+
+          # Ad-hoc sign the bundle so Apple Silicon and Intel Macs accept the Mach-O signature.
+          codesign --force --deep --sign - "$STAGE_DIR/dmg/Vela.app"
+          codesign --verify --deep --strict --verbose=2 "$STAGE_DIR/dmg/Vela.app"
+
+          # Package .zip preserving macOS symlinks, resource forks, and code signatures.
+          ditto -c -k --sequesterRsrc --keepParent "$STAGE_DIR/dmg/Vela.app" "$PWD/$ZIP_NAME"
+          cp "$PWD/$ZIP_NAME" "$PWD/Vela-macos.zip"
+
+          # Package drag-to-Applications .dmg with first-launch instructions.
+          ln -s /Applications "$STAGE_DIR/dmg/Applications"
+          cat > "$STAGE_DIR/dmg/安装说明.txt" <<'EOF'
+          Vela macOS 桌面版（Mac Catalyst）安装说明
+
+          1. 将 Vela.app 拖入右侧的 Applications（应用程序）文件夹。
+          2. 本版本由 GitHub Actions 自动编译并采用本地临时签名（Ad-hoc），未经过苹果公证。
+             首次打开若 macOS 提示“无法验证开发者”或“已损坏，无法打开”：
+             - 打开“终端”并运行：
+               xattr -cr /Applications/Vela.app
+             - 或者前往“系统设置 -> 隐私与安全性”，点击底部的“仍要打开”。
+          3. 系统要求：macOS 15.0（Sequoia）或更新版本，支持 Apple Silicon 与 Intel Mac。
+          EOF
+
+          hdiutil create \
+            -volname "Vela ${RELEASE_VERSION}" \
+            -srcfolder "$STAGE_DIR/dmg" \
+            -ov \
+            -format UDZO \
+            "$PWD/$DMG_NAME"
+          cp "$PWD/$DMG_NAME" "$PWD/Vela-macos.dmg"
+
+          echo "version=${RELEASE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "dmg_name=${DMG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+
+          ls -lh "$DMG_NAME" "$ZIP_NAME"
+
+      - name: Upload macOS DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vela-macos-dmg
+          path: |
+            Vela-macos.dmg
+            ${{ steps.package.outputs.dmg_name }}
+          retention-days: 30
+
+      - name: Upload macOS ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vela-macos-zip
+          path: |
+            Vela-macos.zip
+            ${{ steps.package.outputs.zip_name }}
+          retention-days: 30
+
+      - name: Upload macOS dSYM bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vela-macos-dSYM
+          path: build-macos/Build/Products/${{ inputs.configuration || 'Release' }}-maccatalyst/*.dSYM
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-macos-logs
+          path: |
+            build-macos/Logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+  release-macos:
+    name: Publish macOS assets to GitHub Release
+    needs: build-macos
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release) }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download macOS DMG
+        uses: actions/download-artifact@v4
+        with:
+          name: Vela-macos-dmg
+          path: release-assets
+
+      - name: Download macOS ZIP
+        uses: actions/download-artifact@v4
+        with:
+          name: Vela-macos-zip
+          path: release-assets
+
+      - name: Upload macOS assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DMG_NAME: ${{ needs.build-macos.outputs.dmg_name }}
+          ZIP_NAME: ${{ needs.build-macos.outputs.zip_name }}
+          BUILD_VERSION: ${{ needs.build-macos.outputs.version }}
+          MANUAL_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "$MANUAL_TAG" ]; then
+            TAG="$MANUAL_TAG"
+          else
+            TAG="v${BUILD_VERSION}"
+          fi
+
+          DMG_PATH="release-assets/${DMG_NAME}"
+          ZIP_PATH="release-assets/${ZIP_NAME}"
+          for ASSET in "$DMG_PATH" "$ZIP_PATH"; do
+            if [ ! -f "$ASSET" ]; then
+              echo "::error::Expected release asset not found at $ASSET"
+              ls -la release-assets || true
+              exit 1
+            fi
+          done
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; uploading macOS assets."
+            gh release upload "$TAG" "$DMG_PATH" "$ZIP_PATH" --clobber
+          else
+            gh release create "$TAG" "$DMG_PATH" "$ZIP_PATH" \
+              --target "$GITHUB_SHA" \
+              --title "Vela $TAG" \
+              --generate-notes
+          fi

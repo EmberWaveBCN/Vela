@@ -65,6 +65,29 @@ private struct CameraScanner: UIViewControllerRepresentable {
         var lastTorch = false
     }
 
+    #if targetEnvironment(macCatalyst)
+    final class ScannerController: UIViewController {
+        var onRecognize: ((String) -> Void)?
+        var onStatus: ((ScannerStatus) -> Void)?
+        var onTorchAvailability: ((Bool) -> Void)?
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .black
+            onTorchAvailability?(false)
+            onStatus?(.unavailable)
+        }
+
+        func tearDown() {
+            onRecognize = nil
+            onStatus = nil
+            onTorchAvailability = nil
+        }
+
+        func resumeScanning() {}
+        func setTorch(enabled: Bool) {}
+    }
+    #else
     final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
         var onRecognize: ((String) -> Void)?
         var onStatus: ((ScannerStatus) -> Void)?
@@ -322,6 +345,7 @@ private struct CameraScanner: UIViewControllerRepresentable {
             }
         }
     }
+    #endif
 }
 
 // MARK: - QRScannerView

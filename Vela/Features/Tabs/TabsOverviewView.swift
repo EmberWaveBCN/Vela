@@ -75,7 +75,7 @@ struct TabsOverviewView: View {
         return TabOverviewChromeLayout.resolve(
             containerSize: reference,
             horizontalSizeClassIsRegular: horizontalSizeClass == .regular,
-            isPadIdiom: UIDevice.current.userInterfaceIdiom == .pad
+            isPadIdiom: UIDevice.current.userInterfaceIdiom == .pad || UIDevice.current.userInterfaceIdiom == .mac
         )
     }
 

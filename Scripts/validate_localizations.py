@@ -12,7 +12,14 @@ def read_strings(path):
 
 
 app = Path(sys.argv[1])
-info = plistlib.loads((app / "Info.plist").read_bytes())
+if (app / "Contents" / "Info.plist").is_file():
+    info_path = app / "Contents" / "Info.plist"
+    resources_dir = app / "Contents" / "Resources"
+else:
+    info_path = app / "Info.plist"
+    resources_dir = app
+
+info = plistlib.loads(info_path.read_bytes())
 languages = set(info["CFBundleLocalizations"])
 if info["CFBundleDevelopmentRegion"] not in languages:
     raise SystemExit("The development language is missing from CFBundleLocalizations.")
@@ -20,7 +27,7 @@ if info["CFBundleDevelopmentRegion"] not in languages:
 interface = json.loads(Path("Vela/Localizable.xcstrings").read_text(encoding="utf-8"))["strings"]
 permission_keys = {key for key in info if key.endswith("UsageDescription")}
 for language in sorted(languages):
-    folder = app / f"{language}.lproj"
+    folder = resources_dir / f"{language}.lproj"
     labels = read_strings(folder / "Localizable.strings")
     for key in ("应用语言", "新建标签页", "搜索或输入网址", "无痕模式"):
         expected = interface[key]["localizations"][language]["stringUnit"]["value"]

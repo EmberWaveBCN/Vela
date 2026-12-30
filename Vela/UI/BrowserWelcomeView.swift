@@ -74,7 +74,7 @@ struct BrowserWelcomeView: View {
         switch layout {
         case .phone: return false
         case .pad: return true
-        case .automatic: return UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
+        case .automatic: return (UIDevice.current.userInterfaceIdiom == .pad || UIDevice.current.userInterfaceIdiom == .mac) && horizontalSizeClass == .regular
         }
     }
 

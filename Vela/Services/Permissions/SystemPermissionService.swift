@@ -9,7 +9,9 @@
 
 import AVFoundation
 import CoreLocation
+#if !targetEnvironment(macCatalyst)
 import CoreMotion
+#endif
 import Foundation
 import Observation
 import UIKit
@@ -183,6 +185,9 @@ public final class SystemPermissionService {
             }
 
         case .sensor:
+            #if targetEnvironment(macCatalyst)
+            return .systemManaged
+            #else
             guard CMMotionActivityManager.isActivityAvailable() else {
                 return .systemManaged
             }
@@ -193,6 +198,7 @@ public final class SystemPermissionService {
             case .notDetermined: return .notDetermined
             @unknown default: return .systemManaged
             }
+            #endif
 
         case .clipboard:
             return .systemManaged
@@ -217,6 +223,9 @@ public final class SystemPermissionService {
     }
 
     private func requestMotionAuthorization() async -> SystemPermissionStatus {
+        #if targetEnvironment(macCatalyst)
+        return .systemManaged
+        #else
         guard CMMotionActivityManager.isActivityAvailable() else {
             return .systemManaged
         }
@@ -247,6 +256,7 @@ public final class SystemPermissionService {
                 }
             }
         }
+        #endif
     }
 }
 

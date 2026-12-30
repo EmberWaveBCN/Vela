@@ -259,7 +259,7 @@ struct PageToolsView: View {
             let message = "无法打印：\(error.localizedDescription)"
             Task { @MainActor in notice = message }
         }
-        if UIDevice.current.userInterfaceIdiom == .pad,
+        if UIDevice.current.userInterfaceIdiom == .pad || UIDevice.current.userInterfaceIdiom == .mac,
            let window = PageToolFiles.keyWindow() {
             let anchor = CGRect(x: window.bounds.midX, y: window.bounds.midY, width: 1, height: 1)
             controller.present(from: anchor, in: window, animated: true, completionHandler: completion)

@@ -107,7 +107,7 @@ extension BrowserShellView {
             let layout = TabOverviewChromeLayout.resolve(
                 containerSize: fullWindow.size,
                 horizontalSizeClassIsRegular: horizontalSizeClass == .regular,
-                isPadIdiom: UIDevice.current.userInterfaceIdiom == .pad
+                isPadIdiom: UIDevice.current.userInterfaceIdiom == .pad || UIDevice.current.userInterfaceIdiom == .mac
             )
             let estimatedTarget = TabOverviewMetrics.estimatedCenteredCardFrame(
                 windowFrame: fullWindow,

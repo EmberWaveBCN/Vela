@@ -45,6 +45,9 @@ struct VelaApp: App {
         WindowGroup {
             BrowserWindowRoot(services: services)
         }
+        #if targetEnvironment(macCatalyst)
+        .defaultSize(width: 1280, height: 820)
+        #endif
         .commands {
             BrowserCommands(center: services.commands)
         }

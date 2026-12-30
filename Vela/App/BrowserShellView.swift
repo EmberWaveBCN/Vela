@@ -122,7 +122,8 @@ struct BrowserShellView: View {
         case .pad:
             return true
         case .automatic:
-            return UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
+            let idiom = UIDevice.current.userInterfaceIdiom
+            return (idiom == .pad || idiom == .mac) && horizontalSizeClass == .regular
         }
     }
 

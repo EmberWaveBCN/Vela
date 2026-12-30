@@ -12,11 +12,13 @@ import QuickLook
 import UIKit
 
 @MainActor
-final class DownloadFileOpener: NSObject, UIDocumentInteractionControllerDelegate {
+final class DownloadFileOpener: NSObject {
     static let shared = DownloadFileOpener()
 
+    #if !targetEnvironment(macCatalyst)
     /// Retained while the system Open-In / Options sheet is visible.
     private var activeController: UIDocumentInteractionController?
+    #endif
 
     /// Returns whether QuickLook can render the file natively.
     static func canQuickLook(url: URL) -> Bool {
@@ -26,11 +28,24 @@ final class DownloadFileOpener: NSObject, UIDocumentInteractionControllerDelegat
 
     /// Presents iOS's native "Open In / 拷贝到其他 App" menu (`UIDocumentInteractionController`),
     /// falling back to the full options menu and then `UIActivityViewController` if no single-app
-    /// handler is registered for the UTI.
+    /// handler is registered for the UTI. On Mac Catalyst, opens the file with its default app
+    /// and falls back to the share sheet.
     @discardableResult
     func presentOpenInOtherApp(url: URL) -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path),
-              let host = Self.topMostViewController() else {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return false
+        }
+        #if targetEnvironment(macCatalyst)
+        UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+            if !opened {
+                Task { @MainActor in
+                    self?.presentShareSheet(url: url)
+                }
+            }
+        }
+        return true
+        #else
+        guard let host = Self.topMostViewController() else {
             return false
         }
         let controller = UIDocumentInteractionController(url: url)
@@ -52,6 +67,7 @@ final class DownloadFileOpener: NSObject, UIDocumentInteractionControllerDelegat
         activeController = nil
         presentShareSheet(url: url)
         return true
+        #endif
     }
 
     /// Presents the system share / "Save to Files" sheet from the topmost view controller.
@@ -74,8 +90,11 @@ final class DownloadFileOpener: NSObject, UIDocumentInteractionControllerDelegat
         host.present(activity, animated: true)
     }
 
-    /// Opens Vela's `Documents/Downloads` directory in the iOS Files app.
+    /// Opens Vela's `Documents/Downloads` directory in the iOS Files app (or Finder on Mac Catalyst).
     static func openDownloadsFolder(directory: URL) {
+        #if targetEnvironment(macCatalyst)
+        UIApplication.shared.open(directory)
+        #else
         let path = directory.path
         if let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
            let url = URL(string: "shareddocuments://\(encoded)"),
@@ -86,6 +105,7 @@ final class DownloadFileOpener: NSObject, UIDocumentInteractionControllerDelegat
         if let root = URL(string: "shareddocuments://"), UIApplication.shared.canOpenURL(root) {
             UIApplication.shared.open(root)
         }
+        #endif
     }
 
     static func topMostViewController() -> UIViewController? {
@@ -98,9 +118,10 @@ final class DownloadFileOpener: NSObject, UIDocumentInteractionControllerDelegat
         }
         return current
     }
+}
 
-    // MARK: - UIDocumentInteractionControllerDelegate
-
+#if !targetEnvironment(macCatalyst)
+extension DownloadFileOpener: UIDocumentInteractionControllerDelegate {
     func documentInteractionControllerViewControllerForPreview(
         _ controller: UIDocumentInteractionController
     ) -> UIViewController {
@@ -123,3 +144,4 @@ final class DownloadFileOpener: NSObject, UIDocumentInteractionControllerDelegat
         }
     }
 }
+#endif

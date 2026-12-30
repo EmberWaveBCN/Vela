@@ -23,7 +23,11 @@ final class DownloadFileOpener: NSObject {
     /// Returns whether QuickLook can render the file natively.
     static func canQuickLook(url: URL) -> Bool {
         guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        #if targetEnvironment(macCatalyst)
+        return url.isFileURL
+        #else
         return QLPreviewController.canPreview(url as NSURL)
+        #endif
     }
 
     /// Presents iOS's native "Open In / 拷贝到其他 App" menu (`UIDocumentInteractionController`),

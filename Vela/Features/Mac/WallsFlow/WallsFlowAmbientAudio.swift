@@ -8,7 +8,9 @@
 //
 
 #if targetEnvironment(macCatalyst)
+import AudioToolbox
 import AVFoundation
+import CoreAudio
 import Foundation
 import Observation
 

@@ -2,11 +2,14 @@
 //  WallsFlowWidgets.swift
 //  Vela
 //
-//  Authentic WallsFlow-inspired controls for iPhone, iPad, and macOS:
-//  - On-canvas circular precision watch-dial Pomodoro timer (with 4 session dots
-//    and 3 tiny circular reset / play-pause / next-phase icon buttons)
-//  - Top-left icon popovers for Focus Soundscape Mixer & Notes/To-Do
-//  - Right-edge collapsible sliding settings drawer (Wallpapers / Widgets / Settings)
+//  Polished WallsFlow panels and right-edge settings drawer across iPhone, iPad,
+//  and macOS:
+//  - Adaptive Light & Dark glass aesthetic
+//  - Natural recorded Focus Soundscape mixer + local audio import
+//  - To-Do & Quick Notes popover/sheet
+//  - Refined Right Settings Drawer (Wallpapers with aspect ratio mode &
+//    download-more CTA / Widgets with fast weather city chips & split top-icon
+//    toggles / Settings with 4-season physics, light/dark mode & language picker)
 //
 
 import CoreTransferable
@@ -76,233 +79,6 @@ extension View {
                 panelContent: content
             )
         )
-    }
-}
-
-// MARK: - Pomodoro Focus Timer Engine
-
-@MainActor
-@Observable
-public final class WallsFlowFocusTimer {
-    public static let shared = WallsFlowFocusTimer()
-
-    public enum Preset: String, CaseIterable, Identifiable {
-        case focus = "专注时间"
-        case shortBreak = "短休"
-        case longBreak = "长休"
-
-        public var id: String { rawValue }
-        public var minutes: Int {
-            switch self {
-            case .focus: return 25
-            case .shortBreak: return 5
-            case .longBreak: return 15
-            }
-        }
-
-        public var next: Preset {
-            switch self {
-            case .focus: return .shortBreak
-            case .shortBreak: return .longBreak
-            case .longBreak: return .focus
-            }
-        }
-    }
-
-    public private(set) var activePreset: Preset = .focus
-    public private(set) var totalSeconds: Int = 25 * 60
-    public private(set) var remainingSeconds: Int = 25 * 60
-    public private(set) var isRunning: Bool = false
-    public private(set) var completedSessions: Int = 0
-
-    @ObservationIgnored private var tickTask: Task<Void, Never>?
-
-    public var progress: Double {
-        guard totalSeconds > 0 else { return 0 }
-        return 1.0 - (Double(remainingSeconds) / Double(totalSeconds))
-    }
-
-    public var formattedTime: String {
-        let mins = remainingSeconds / 60
-        let secs = remainingSeconds % 60
-        return String(format: "%02d:%02d", mins, secs)
-    }
-
-    public func selectPreset(_ preset: Preset) {
-        pause()
-        activePreset = preset
-        totalSeconds = preset.minutes * 60
-        remainingSeconds = totalSeconds
-    }
-
-    public func advancePreset() {
-        selectPreset(activePreset.next)
-    }
-
-    public func setCustomMinutes(_ minutes: Int) {
-        pause()
-        let clamped = max(1, min(120, minutes))
-        totalSeconds = clamped * 60
-        remainingSeconds = totalSeconds
-    }
-
-    public func toggleRunning() {
-        if isRunning {
-            pause()
-        } else {
-            start()
-        }
-    }
-
-    public func start() {
-        guard !isRunning else { return }
-        if remainingSeconds <= 0 {
-            remainingSeconds = totalSeconds
-        }
-        isRunning = true
-        tickTask?.cancel()
-        tickTask = Task { @MainActor [weak self] in
-            while let self, !Task.isCancelled, self.isRunning {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, self.isRunning else { break }
-                if self.remainingSeconds > 0 {
-                    self.remainingSeconds -= 1
-                }
-                if self.remainingSeconds == 0 {
-                    self.isRunning = false
-                    if self.activePreset == .focus {
-                        self.completedSessions += 1
-                    }
-                    break
-                }
-            }
-        }
-    }
-
-    public func pause() {
-        isRunning = false
-        tickTask?.cancel()
-        tickTask = nil
-    }
-
-    public func reset() {
-        pause()
-        remainingSeconds = totalSeconds
-    }
-}
-
-// MARK: - On-Canvas Circular Precision Dial Pomodoro Widget (WallsFlow Style)
-
-struct WallsFlowPomodoroDial: View {
-    let timer: WallsFlowFocusTimer
-    let glassPalette: WallsFlowGlassPalette
-    let compact: Bool
-
-    private var dialSize: CGFloat { compact ? 96 : 116 }
-
-    var body: some View {
-        VStack(spacing: compact ? 8 : 10) {
-            ZStack {
-                Circle()
-                    .fill(.ultraThinMaterial)
-                    .environment(\.colorScheme, .dark)
-                Circle()
-                    .fill(Color.black.opacity(0.46))
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
-
-                // Precision radial tick marks around the dial perimeter
-                Canvas { ctx, size in
-                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                    let outerR = min(size.width, size.height) * 0.455
-                    let totalTicks = 48
-                    let litTicks = Int((timer.progress * Double(totalTicks)).rounded())
-                    for i in 0..<totalTicks {
-                        let angle = (Double(i) / Double(totalTicks)) * .pi * 2 - .pi / 2
-                        let isMajor = i % 12 == 0
-                        let innerR = outerR - (isMajor ? 6.5 : 3.8)
-                        var tick = Path()
-                        tick.move(to: CGPoint(x: center.x + cos(angle) * innerR, y: center.y + sin(angle) * innerR))
-                        tick.addLine(to: CGPoint(x: center.x + cos(angle) * outerR, y: center.y + sin(angle) * outerR))
-                        let isLit = i < litTicks || (i == 0 && timer.isRunning)
-                        let color: Color = isLit
-                            ? glassPalette.accentColor
-                            : Color.white.opacity(isMajor ? 0.55 : 0.24)
-                        ctx.stroke(tick, with: .color(color), lineWidth: isMajor ? 1.5 : 1.0)
-                    }
-                }
-
-                VStack(spacing: compact ? 2 : 3) {
-                    // 4 Pomodoro round indicator dots
-                    HStack(spacing: 4) {
-                        ForEach(0..<4, id: \.self) { idx in
-                            let filled = idx < (timer.completedSessions % 4)
-                            Circle()
-                                .fill(filled ? glassPalette.accentColor : Color.clear)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(Color.white.opacity(filled ? 0.9 : 0.42), lineWidth: 0.9)
-                                )
-                                .frame(width: 5.5, height: 5.5)
-                        }
-                    }
-
-                    Text(timer.formattedTime)
-                        .font(.system(size: compact ? 21 : 25, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.white)
-
-                    Text(timer.activePreset.rawValue)
-                        .font(.system(size: compact ? 9.5 : 10.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.70))
-                }
-            }
-            .frame(width: dialSize, height: dialSize)
-            .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
-
-            // 3 compact circular icon controls directly below dial
-            HStack(spacing: 8) {
-                dialControlButton(symbol: "arrow.counterclockwise", size: compact ? 26 : 30, help: "重置计时器") {
-                    timer.reset()
-                }
-                dialControlButton(
-                    symbol: timer.isRunning ? "pause.fill" : "play.fill",
-                    size: compact ? 30 : 34,
-                    highlighted: timer.isRunning,
-                    help: timer.isRunning ? "暂停计时" : "开始专注"
-                ) {
-                    timer.toggleRunning()
-                }
-                dialControlButton(symbol: "forward.end.fill", size: compact ? 26 : 30, help: "切换专注 / 短休 / 长休") {
-                    timer.advancePreset()
-                }
-            }
-        }
-    }
-
-    private func dialControlButton(
-        symbol: String,
-        size: CGFloat,
-        highlighted: Bool = false,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: size * 0.38, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: size, height: size)
-                .background {
-                    Circle()
-                        .fill(.ultraThinMaterial)
-                        .environment(\.colorScheme, .dark)
-                    Circle()
-                        .fill(highlighted ? glassPalette.tintColor.opacity(0.55) : Color.black.opacity(0.45))
-                    Circle()
-                        .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8)
-                }
-        }
-        .buttonStyle(.plain)
-        .help(help)
     }
 }
 
@@ -589,14 +365,17 @@ struct WallsFlowNotesPopover: View {
     }
 }
 
-// MARK: - Right-Side Collapsible Settings Drawer (WallsFlow v14 Style)
+// MARK: - Refined Light/Dark Right Settings Drawer
 
 struct WallsFlowRightDrawer: View {
+    let settings: SettingsService
     let store: WallsFlowStore
     let timer: WallsFlowFocusTimer
     let weather: WallsFlowWeatherService
+    let isLightTheme: Bool
     let onRequestFileImport: () -> Void
     let onNavigateURL: (URL) -> Void
+    let onOpenStudyHistory: () -> Void
     let onOpenBrowserAppearance: () -> Void
     let onClose: () -> Void
 
@@ -605,53 +384,93 @@ struct WallsFlowRightDrawer: View {
     @State private var pickedPhotoItem: PhotosPickerItem? = nil
     @State private var isImportingPhoto = false
     @State private var draftCity: String = ""
+    @State private var cityDebounceTask: Task<Void, Never>? = nil
     @State private var draftMantra: String = ""
     @State private var focusMinutes: Double = 25
 
     private var accent: Color { store.preferences.glassPalette.accentColor }
     private var tint: Color { store.preferences.glassPalette.tintColor }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            // Brand header matching WallsFlow v14
-            VStack(spacing: 4) {
-                HStack {
-                    Spacer()
-                    Text("WallsFlow")
-                        .font(.system(size: 21, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                    Spacer()
-                }
-                HStack(spacing: 6) {
-                    Text("Vela 动态主页")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.55))
-                    Text("中文版")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.10), in: Capsule())
-                }
-            }
-            .padding(.top, 18)
-            .padding(.bottom, 14)
+    private var primaryInk: Color {
+        isLightTheme ? Color(red: 0.11, green: 0.13, blue: 0.17) : .white
+    }
 
-            // 3 underline navigation tabs: 壁纸 · 小组件 · 设置
-            HStack(spacing: 0) {
-                drawerTabButton("壁纸", index: 0)
-                drawerTabButton("小组件", index: 1)
-                drawerTabButton("设置", index: 2)
+    private var secondaryInk: Color {
+        isLightTheme ? Color(red: 0.11, green: 0.13, blue: 0.17).opacity(0.58) : Color.white.opacity(0.58)
+    }
+
+    private var cardFill: Color {
+        isLightTheme ? Color.white.opacity(0.72) : Color.white.opacity(0.06)
+    }
+
+    private var cardStroke: Color {
+        isLightTheme ? Color.black.opacity(0.08) : Color.white.opacity(0.10)
+    }
+
+    private var subtleFill: Color {
+        isLightTheme ? Color.black.opacity(0.05) : Color.white.opacity(0.08)
+    }
+
+    private var dividerColor: Color {
+        isLightTheme ? Color.black.opacity(0.08) : Color.white.opacity(0.09)
+    }
+
+    var body: some View {
+        let _ = settings.appLanguage
+
+        VStack(spacing: 0) {
+            // Refined Header with Close button
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("WallsFlow")
+                            .font(.system(size: 19, weight: .bold, design: .rounded))
+                            .foregroundStyle(primaryInk)
+                        Text(isLightTheme ? "浅色" : "深色")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(tint)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(tint.opacity(0.14), in: Capsule())
+                    }
+                    Text("Vela 动态主页控制台")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(secondaryInk)
+                }
+
+                Spacer()
+
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(secondaryInk)
+                        .frame(width: 28, height: 28)
+                        .background(subtleFill, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("收起设置面板")
             }
             .padding(.horizontal, 16)
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(Color.white.opacity(0.08))
-                    .frame(height: 1)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+
+            // Segmented glass pill tab switcher
+            HStack(spacing: 4) {
+                drawerTabPill("壁纸", symbol: "photo.fill", index: 0)
+                drawerTabPill("小组件", symbol: "square.grid.2x2.fill", index: 1)
+                drawerTabPill("设置", symbol: "slider.horizontal.3", index: 2)
             }
+            .padding(4)
+            .background(subtleFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+
+            Rectangle()
+                .fill(dividerColor)
+                .frame(height: 0.7)
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     switch selectedTab {
                     case 0: wallpapersTab
                     case 1: widgetsTab
@@ -661,17 +480,29 @@ struct WallsFlowRightDrawer: View {
                 .padding(16)
             }
         }
-        .background(Color(red: 0.08, green: 0.09, blue: 0.11).opacity(0.96))
+        .background {
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                Rectangle()
+                    .fill(isLightTheme
+                        ? Color(red: 0.95, green: 0.96, blue: 0.98).opacity(0.84)
+                        : Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.90))
+            }
+        }
         .overlay(alignment: .leading) {
             Rectangle()
-                .fill(Color.white.opacity(0.10))
-                .frame(width: 1)
+                .fill(dividerColor)
+                .frame(width: 0.8)
         }
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, isLightTheme ? .light : .dark)
         .onAppear {
             draftCity = store.preferences.weatherCity
             draftMantra = store.preferences.dailyMessage
             focusMinutes = Double(max(5, min(90, timer.totalSeconds / 60)))
+        }
+        .onDisappear {
+            cityDebounceTask?.cancel()
         }
         .onChange(of: pickedPhotoItem) { _, item in
             guard let item else { return }
@@ -680,22 +511,26 @@ struct WallsFlowRightDrawer: View {
         }
     }
 
-    private func drawerTabButton(_ title: String, index: Int) -> some View {
+    private func drawerTabPill(_ title: String, symbol: String, index: Int) -> some View {
         let active = selectedTab == index
         return Button {
-            withAnimation(.easeOut(duration: 0.16)) {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
                 selectedTab = index
             }
         } label: {
-            VStack(spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 13, weight: active ? .semibold : .medium))
-                    .foregroundStyle(active ? .white : .white.opacity(0.55))
-                Rectangle()
-                    .fill(active ? accent : Color.clear)
-                    .frame(height: 2)
+                    .font(.system(size: 12, weight: active ? .semibold : .medium))
             }
+            .foregroundStyle(active ? .white : secondaryInk)
             .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(active ? tint : Color.clear)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -704,7 +539,7 @@ struct WallsFlowRightDrawer: View {
     // MARK: - Tab 1: 壁纸
 
     private var wallpapersTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             // Upload / Import Wallpaper CTA
             HStack(spacing: 8) {
                 PhotosPicker(
@@ -720,13 +555,13 @@ struct WallsFlowRightDrawer: View {
                         Text(isImportingPhoto ? "导入中…" : "相册导入")
                     }
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(primaryInk)
                     .frame(maxWidth: .infinity)
                     .frame(height: 36)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(cardFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                            .strokeBorder(cardStroke, lineWidth: 0.8)
                     )
                 }
                 .buttonStyle(.plain)
@@ -738,13 +573,13 @@ struct WallsFlowRightDrawer: View {
                         Text("上传本地文件")
                     }
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(primaryInk)
                     .frame(maxWidth: .infinity)
                     .frame(height: 36)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(cardFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                            .strokeBorder(cardStroke, lineWidth: 0.8)
                     )
                 }
                 .buttonStyle(.plain)
@@ -756,47 +591,45 @@ struct WallsFlowRightDrawer: View {
                     .foregroundStyle(.red)
             }
 
-            // "显示方式" Card (matching WallsFlow v14 "How they show")
+            // Aspect-ratio & scaling mode card (fixes cropped live wallpapers!)
             drawerCard {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("显示方式")
+                        Text("动态壁纸画面比例")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
-                        Text("控制壁纸自动轮换、动态播放与柔化暗化程度")
+                            .foregroundStyle(primaryInk)
+                        Text(store.preferences.wallpaperScaleMode.detail)
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.50))
+                            .foregroundStyle(secondaryInk)
                     }
 
-                    // Auto rotation interval pills
                     HStack(spacing: 6) {
-                        Text("自动切换")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.8))
-                        Spacer(minLength: 4)
-                        HStack(spacing: 4) {
-                            ForEach(WallsFlowRotationInterval.allCases) { interval in
-                                let active = store.preferences.rotationInterval == interval
-                                Button {
-                                    store.preferences.rotationInterval = interval
-                                } label: {
-                                    Text(interval.displayName)
-                                        .font(.system(size: 11, weight: active ? .semibold : .regular))
-                                        .foregroundStyle(active ? .white : .white.opacity(0.65))
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 4)
-                                        .background(
-                                            Capsule()
-                                                .fill(active ? tint : Color.white.opacity(0.07))
-                                        )
+                        ForEach(WallsFlowWallpaperScaleMode.allCases) { mode in
+                            let active = store.preferences.wallpaperScaleMode == mode
+                            Button {
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    store.preferences.wallpaperScaleMode = mode
                                 }
-                                .buttonStyle(.plain)
+                            } label: {
+                                Text(mode.displayName)
+                                    .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                    .foregroundStyle(active ? .white : primaryInk.opacity(0.8))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(active ? tint : subtleFill)
+                                    )
                             }
+                            .buttonStyle(.plain)
                         }
                     }
+                }
+            }
 
-                    Divider().overlay(Color.white.opacity(0.08))
-
+            // Display & motion tuning card
+            drawerCard {
+                VStack(alignment: .leading, spacing: 11) {
                     Toggle(
                         "动态壁纸动画",
                         isOn: Binding(
@@ -804,8 +637,10 @@ struct WallsFlowRightDrawer: View {
                             set: { store.preferences.isAnimationPaused = !$0 }
                         )
                     )
-                    .font(.system(size: 13))
+                    .font(.system(size: 13, weight: .medium))
                     .tint(tint)
+
+                    Divider().overlay(dividerColor)
 
                     Button {
                         withAnimation(.easeOut(duration: 0.18)) {
@@ -813,12 +648,13 @@ struct WallsFlowRightDrawer: View {
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Text("更多选项")
+                            Text("遮罩与模糊微调")
                                 .font(.system(size: 12, weight: .medium))
+                            Spacer()
                             Image(systemName: showMoreWallpaperOptions ? "chevron.up" : "chevron.down")
                                 .font(.system(size: 10, weight: .semibold))
                         }
-                        .foregroundStyle(accent)
+                        .foregroundStyle(tint)
                     }
                     .buttonStyle(.plain)
 
@@ -826,13 +662,13 @@ struct WallsFlowRightDrawer: View {
                         VStack(alignment: .leading, spacing: 10) {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text("暗化遮罩")
+                                    Text("亮度遮罩")
                                         .font(.system(size: 11))
-                                        .foregroundStyle(.white.opacity(0.75))
+                                        .foregroundStyle(secondaryInk)
                                     Spacer()
                                     Text("\(Int((store.preferences.dimOpacity * 100).rounded()))%")
                                         .font(.system(size: 11).monospacedDigit())
-                                        .foregroundStyle(.white.opacity(0.6))
+                                        .foregroundStyle(secondaryInk)
                                 }
                                 Slider(
                                     value: Binding(
@@ -848,11 +684,11 @@ struct WallsFlowRightDrawer: View {
                                 HStack {
                                     Text("背景模糊")
                                         .font(.system(size: 11))
-                                        .foregroundStyle(.white.opacity(0.75))
+                                        .foregroundStyle(secondaryInk)
                                     Spacer()
                                     Text("\(Int(store.preferences.blurRadius.rounded())) pt")
                                         .font(.system(size: 11).monospacedDigit())
-                                        .foregroundStyle(.white.opacity(0.6))
+                                        .foregroundStyle(secondaryInk)
                                 }
                                 Slider(
                                     value: Binding(
@@ -869,7 +705,6 @@ struct WallsFlowRightDrawer: View {
                 }
             }
 
-            // Custom imported items (if any)
             if store.customVideoURL != nil {
                 wallpaperRowCard(
                     title: "已导入本地视频",
@@ -891,10 +726,9 @@ struct WallsFlowRightDrawer: View {
                 )
             }
 
-            // Built-in live scene list
             Text("内置动态场景")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(secondaryInk)
                 .padding(.top, 2)
 
             ForEach(WallsFlowWallpaperKind.builtInScenes) { scene in
@@ -908,7 +742,6 @@ struct WallsFlowRightDrawer: View {
                 )
             }
 
-            // "Download more live wallpapers" CTA button (WallsFlow gallery)
             Button {
                 onClose()
                 onNavigateURL(WallsFlowWallpaperKind.downloadMoreURL)
@@ -928,15 +761,11 @@ struct WallsFlowRightDrawer: View {
                 .frame(height: 40)
                 .background(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Color.white.opacity(0.08))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(accent.opacity(0.35), lineWidth: 0.9)
+                        .fill(tint)
                 )
             }
             .buttonStyle(.plain)
-            .padding(.top, 6)
+            .padding(.top, 4)
             .help("前往 WallsFlow 官方壁纸库浏览并下载更多动态壁纸")
         }
     }
@@ -951,20 +780,20 @@ struct WallsFlowRightDrawer: View {
     ) -> some View {
         HStack(spacing: 12) {
             LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-                .frame(width: 68, height: 42)
+                .frame(width: 64, height: 40)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7)
+                        .strokeBorder(cardStroke, lineWidth: 0.7)
                 )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(primaryInk)
                 Text(subtitle)
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(secondaryInk)
             }
 
             Spacer(minLength: 4)
@@ -972,39 +801,37 @@ struct WallsFlowRightDrawer: View {
             Button(action: onSelect) {
                 Image(systemName: isActive ? "pin.fill" : "pin")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isActive ? .white : .white.opacity(0.65))
+                    .foregroundStyle(isActive ? .white : secondaryInk)
                     .frame(width: 28, height: 28)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(isActive ? tint : Color.white.opacity(0.08))
+                            .fill(isActive ? tint : subtleFill)
                     )
             }
             .buttonStyle(.plain)
-            .help(isActive ? "当前正在使用" : "设为当前壁纸")
 
             if let onDelete {
                 Button(action: onDelete) {
                     Image(systemName: "trash")
                         .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(secondaryInk)
                         .frame(width: 28, height: 28)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.white.opacity(0.08))
+                                .fill(subtleFill)
                         )
                 }
                 .buttonStyle(.plain)
-                .help("移除此本地壁纸")
             }
         }
         .padding(10)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(isActive ? 0.08 : 0.04))
+                .fill(cardFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(isActive ? accent.opacity(0.75) : Color.white.opacity(0.08), lineWidth: isActive ? 1.2 : 0.8)
+                .strokeBorder(isActive ? tint.opacity(0.85) : cardStroke, lineWidth: isActive ? 1.3 : 0.8)
         )
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
@@ -1013,12 +840,13 @@ struct WallsFlowRightDrawer: View {
     // MARK: - Tab 2: 小组件
 
     private var widgetsTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
+            // Clock & Responsive Weather
             drawerCard {
-                VStack(alignment: .leading, spacing: 11) {
+                VStack(alignment: .leading, spacing: 10) {
                     Text("时钟与天气")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(secondaryInk)
 
                     Toggle("大时钟与日期", isOn: binding(\.showsClock))
                     if store.preferences.showsClock {
@@ -1026,28 +854,73 @@ struct WallsFlowRightDrawer: View {
                         Toggle("显示秒数", isOn: binding(\.showsSeconds))
                     }
 
-                    Divider().overlay(Color.white.opacity(0.08))
+                    Divider().overlay(dividerColor)
 
                     Toggle("实时天气显示", isOn: binding(\.showsWeather))
                     if store.preferences.showsWeather {
                         HStack(spacing: 8) {
-                            TextField("输入城市（如 武汉 / 北京）", text: $draftCity)
+                            TextField("输入城市（即时搜索，如 武汉 / 北京）", text: $draftCity)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 12))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
-                                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .onSubmit(applyCity)
+                                .background(subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .onSubmit { applyCity(draftCity, immediate: true) }
+                                .onChange(of: draftCity) { _, newValue in
+                                    scheduleCityDebounce(newValue)
+                                }
 
-                            Button(action: applyCity) {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 30, height: 30)
-                                    .background(tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            Button {
+                                applyCity(draftCity, immediate: true)
+                            } label: {
+                                Group {
+                                    if weather.isLoading {
+                                        ProgressView().controlSize(.mini).tint(.white)
+                                    } else {
+                                        Image(systemName: "arrow.clockwise")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                                .frame(width: 30, height: 30)
+                                .background(tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
                             .buttonStyle(.plain)
-                            .help("更新城市天气")
+                            .help("立即更新城市天气")
+                        }
+
+                        // Quick one-tap city chips for instant switching
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(WallsFlowWeatherService.quickCities, id: \.self) { city in
+                                    let selected = store.preferences.weatherCity == city
+                                    Button {
+                                        draftCity = city
+                                        applyCity(city, immediate: true)
+                                    } label: {
+                                        Text(city)
+                                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                                            .foregroundStyle(selected ? .white : primaryInk.opacity(0.8))
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 4)
+                                            .background(
+                                                Capsule()
+                                                    .fill(selected ? tint : subtleFill)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        if let err = weather.lastError, !err.isEmpty {
+                            Text(err)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.orange)
+                        } else if let snap = weather.snapshot {
+                            Text("当前已同步：\(snap.cityDisplayName) · \(snap.temperatureCelsius)°C \(snap.conditionText)")
+                                .font(.system(size: 11))
+                                .foregroundStyle(secondaryInk)
                         }
                     }
                 }
@@ -1055,15 +928,36 @@ struct WallsFlowRightDrawer: View {
                 .tint(tint)
             }
 
+            // Independent Top Corner Tool Buttons
             drawerCard {
-                VStack(alignment: .leading, spacing: 11) {
-                    Text("主页模块")
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("顶部快捷功能按钮（独立显隐）")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(secondaryInk)
+
+                    Toggle(isOn: binding(\.showsMusicButton)) {
+                        Label("专注自然声（音乐）", systemImage: "music.note")
+                    }
+                    Toggle(isOn: binding(\.showsNotesButton)) {
+                        Label("待办与快捷便签", systemImage: "doc.text")
+                    }
+                    Toggle(isOn: binding(\.showsBookmarkButton)) {
+                        Label("书签快捷入口", systemImage: "bookmark.fill")
+                    }
+                }
+                .font(.system(size: 13))
+                .tint(tint)
+            }
+
+            // Main Homepage Modules
+            drawerCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("主页核心模块")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(secondaryInk)
 
                     Toggle("居中玻璃搜索栏", isOn: binding(\.showsSearchBar))
                     Toggle("快捷网站入口", isOn: binding(\.showsShortcuts))
-                    Toggle("顶部快捷图标（音乐 / 便签 / 书签）", isOn: binding(\.showsTopCornerTools))
                     Toggle("左下角问候与每日一句", isOn: binding(\.showsGreeting))
 
                     if store.preferences.showsGreeting {
@@ -1072,7 +966,7 @@ struct WallsFlowRightDrawer: View {
                             .font(.system(size: 12))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
-                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .onSubmit {
                                 store.preferences.dailyMessage = draftMantra.trimmingCharacters(in: .whitespacesAndNewlines)
                             }
@@ -1085,25 +979,32 @@ struct WallsFlowRightDrawer: View {
                 .tint(tint)
             }
 
+            // Redesigned Pomodoro Pill & Study Log Card
             drawerCard {
-                VStack(alignment: .leading, spacing: 11) {
-                    Text("右下角圆形番茄钟表盘")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("番茄钟与学习记录")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(secondaryInk)
+                        Spacer()
+                        Text("今日 \(store.todayFocusMinutes) 分钟")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(tint)
+                    }
 
-                    Toggle("显示圆形番茄钟表盘", isOn: binding(\.showsPomodoroDial))
+                    Toggle("显示液态玻璃番茄钟", isOn: binding(\.showsPomodoroDial))
                         .font(.system(size: 13))
                         .tint(tint)
 
                     if store.preferences.showsPomodoroDial {
                         HStack {
-                            Text("自定义专注时长")
+                            Text("专注时长")
                                 .font(.system(size: 12))
-                                .foregroundStyle(.white.opacity(0.75))
+                                .foregroundStyle(secondaryInk)
                             Spacer()
                             Text("\(Int(focusMinutes)) 分钟")
                                 .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(accent)
+                                .foregroundStyle(tint)
                         }
                         Slider(value: $focusMinutes, in: 5...90, step: 5) { editing in
                             if !editing {
@@ -1112,6 +1013,23 @@ struct WallsFlowRightDrawer: View {
                         }
                         .tint(tint)
                     }
+
+                    Button {
+                        onOpenStudyHistory()
+                    } label: {
+                        HStack {
+                            Label("查看学习记录详情与趋势", systemImage: "chart.bar.xaxis")
+                                .font(.system(size: 12, weight: .semibold))
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11))
+                        }
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -1120,17 +1038,17 @@ struct WallsFlowRightDrawer: View {
     // MARK: - Tab 3: 设置
 
     private var settingsTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Physics Particle Accumulation Effects
+        VStack(alignment: .leading, spacing: 12) {
+            // Four-Season Realistic Physics Effects
             drawerCard {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 11) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("物理环境特效")
+                        Text("四季物理环境特效")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
-                        Text("飘雪与落樱会随时间逐渐累积，移动鼠标或滑动屏幕即可清扫积雪")
+                            .foregroundStyle(primaryInk)
+                        Text("贴合数字与图标真实轮廓，移动鼠标或滑动可交互清扫")
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.52))
+                            .foregroundStyle(secondaryInk)
                     }
 
                     VStack(spacing: 6) {
@@ -1142,28 +1060,29 @@ struct WallsFlowRightDrawer: View {
                                 HStack(spacing: 10) {
                                     Image(systemName: effect.symbolName)
                                         .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(active ? accent : .white.opacity(0.65))
+                                        .foregroundStyle(active ? tint : secondaryInk)
                                         .frame(width: 22)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(effect.displayName)
                                             .font(.system(size: 12.5, weight: active ? .semibold : .regular))
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(primaryInk)
                                         Text(effect.subtitle)
                                             .font(.system(size: 10.5))
-                                            .foregroundStyle(.white.opacity(0.5))
+                                            .foregroundStyle(secondaryInk)
+                                            .lineLimit(2)
                                     }
                                     Spacer()
                                     if active {
                                         Image(systemName: "checkmark.circle.fill")
                                             .font(.system(size: 14))
-                                            .foregroundStyle(accent)
+                                            .foregroundStyle(tint)
                                     }
                                 }
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
+                                .padding(.vertical, 8)
                                 .background(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(active ? tint.opacity(0.24) : Color.white.opacity(0.05))
+                                        .fill(active ? tint.opacity(0.16) : subtleFill)
                                 )
                             }
                             .buttonStyle(.plain)
@@ -1173,13 +1092,13 @@ struct WallsFlowRightDrawer: View {
                     if store.preferences.particleEffect != .none {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text("粒子密度")
+                                Text("环境强度")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(.white.opacity(0.75))
+                                    .foregroundStyle(secondaryInk)
                                 Spacer()
                                 Text("\(Int((store.preferences.particleIntensity * 100).rounded()))%")
                                     .font(.system(size: 11).monospacedDigit())
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(secondaryInk)
                             }
                             Slider(
                                 value: Binding(
@@ -1191,16 +1110,16 @@ struct WallsFlowRightDrawer: View {
                             .tint(tint)
                         }
 
-                        if store.preferences.particleEffect == .snow || store.preferences.particleEffect == .petals {
+                        if store.preferences.particleEffect.supportsManualClear {
                             Button {
                                 store.clearAccumulation()
                             } label: {
-                                Label("清扫当前积雪 / 堆积", systemImage: "wind")
+                                Label(store.preferences.particleEffect.clearActionLabel, systemImage: "wind")
                                     .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(primaryInk)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 8)
-                                    .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .background(subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1208,12 +1127,40 @@ struct WallsFlowRightDrawer: View {
                 }
             }
 
-            // Glass Palette
+            // Light / Dark Appearance & Accent Glass Palette
             drawerCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("强调色与玻璃风格")
+                VStack(alignment: .leading, spacing: 11) {
+                    Text("深色 / 浅色外观")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(secondaryInk)
+
+                    HStack(spacing: 6) {
+                        ForEach(WallsFlowAppearanceMode.allCases) { mode in
+                            let selected = store.preferences.appearanceMode == mode
+                            Button {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    store.preferences.appearanceMode = mode
+                                }
+                            } label: {
+                                Text(mode.displayName)
+                                    .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? .white : primaryInk.opacity(0.82))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(selected ? tint : subtleFill)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Divider().overlay(dividerColor)
+
+                    Text("强调色与玻璃质感")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(secondaryInk)
 
                     HStack(spacing: 8) {
                         ForEach(WallsFlowGlassPalette.allCases) { option in
@@ -1227,22 +1174,52 @@ struct WallsFlowRightDrawer: View {
                                         .frame(width: 18, height: 18)
                                     Text(option.displayName.components(separatedBy: " ").first ?? option.displayName)
                                         .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(primaryInk)
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
                                 .background(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(selected ? option.tintColor.opacity(0.28) : Color.white.opacity(0.05))
+                                        .fill(selected ? option.tintColor.opacity(0.18) : subtleFill)
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(selected ? option.accentColor : Color.clear, lineWidth: 1.2)
+                                        .strokeBorder(selected ? option.tintColor : Color.clear, lineWidth: 1.2)
                                 )
                             }
                             .buttonStyle(.plain)
                         }
                     }
+                }
+            }
+
+            // In-Drawer Language Switcher synced immediately with Vela AppLanguage
+            drawerCard {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack {
+                        Label("语言切换", systemImage: "globe")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(primaryInk)
+                        Spacer()
+                        Picker(
+                            "语言",
+                            selection: Binding<AppLanguage>(
+                                get: { settings.appLanguage },
+                                set: { settings.setAppLanguage($0) }
+                            )
+                        ) {
+                            Text("跟随系统").tag(AppLanguage.system)
+                            ForEach(AppLanguage.bundledLanguages) { lang in
+                                Text(lang.nativeName).tag(lang)
+                            }
+                        }
+                        .labelsHidden()
+                        .tint(tint)
+                    }
+
+                    Text("切换后立即同步至整个 Vela 浏览器与 WallsFlow 界面，无需重启。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(secondaryInk)
                 }
             }
 
@@ -1255,7 +1232,7 @@ struct WallsFlowRightDrawer: View {
 
                     Text("关闭后将切回 Vela 经典极简收藏主页，也可在「设置 ▸ 外观」中随时切换。")
                         .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(secondaryInk)
 
                     Button {
                         onClose()
@@ -1268,7 +1245,7 @@ struct WallsFlowRightDrawer: View {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 11))
                         }
-                        .foregroundStyle(accent)
+                        .foregroundStyle(tint)
                         .padding(.top, 2)
                     }
                     .buttonStyle(.plain)
@@ -1279,23 +1256,35 @@ struct WallsFlowRightDrawer: View {
 
     private func drawerCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
-            .padding(14)
+            .padding(13)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(Color.white.opacity(0.05))
+                    .fill(cardFill)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
+                    .strokeBorder(cardStroke, lineWidth: 0.8)
             )
     }
 
-    private func applyCity() {
-        let trimmed = draftCity.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func scheduleCityDebounce(_ raw: String) {
+        cityDebounceTask?.cancel()
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != store.preferences.weatherCity else { return }
+        cityDebounceTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            applyCity(trimmed, immediate: false)
+        }
+    }
+
+    private func applyCity(_ raw: String, immediate: Bool) {
+        cityDebounceTask?.cancel()
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         store.preferences.weatherCity = trimmed
-        weather.refreshIfNeeded(city: trimmed, force: true)
+        weather.refreshIfNeeded(city: trimmed, force: immediate)
     }
 
     private func importFromPhotosPicker(_ item: PhotosPickerItem) {

@@ -189,6 +189,9 @@ struct MacBrowserMenuPopover: View {
                 menuRow(title: "清除浏览数据", symbol: "trash") {
                     onOpenSettings(.clearData)
                 }
+                menuRow(title: "快捷键与手势指南…", symbol: "command.square", shortcut: "⌘/") {
+                    MacDesktopFeedbackStore.shared.toggleShortcutsOverlay()
+                }
                 menuRow(title: "全部设置…", symbol: "gearshape", shortcut: "⌘,") {
                     onPerform(.settings)
                 }

@@ -364,18 +364,48 @@ extension BrowserShellView {
         switch command {
         case .newTab:
             tabManager.createTab(openSource: .user)
+            #if targetEnvironment(macCatalyst)
+            MacDesktopFeedbackStore.shared.showHUD(symbol: "plus.square.fill", title: "新建标签页", shortcut: "⌘T")
+            #endif
         case .closeTab:
             if let tab = activeTab {
                 tabManager.closeTab(id: tab.id)
+                #if targetEnvironment(macCatalyst)
+                MacDesktopFeedbackStore.shared.showHUD(symbol: "xmark.circle.fill", title: "已关闭标签页", shortcut: "⌘W")
+                #endif
             }
         case .reopenClosedTab:
             let mode = activeTab?.privacyMode ?? .regular
-            _ = tabManager.reopenLastClosedTab(privacyMode: mode)
+            let restored = tabManager.reopenLastClosedTab(privacyMode: mode)
+            #if targetEnvironment(macCatalyst)
+            if restored != nil {
+                MacDesktopFeedbackStore.shared.showHUD(symbol: "arrow.uturn.backward.circle.fill", title: "已恢复关闭的标签页", shortcut: "⇧⌘T")
+            }
+            #else
+            _ = restored
+            #endif
+        case .duplicateTab:
+            if let tab = activeTab {
+                _ = tabManager.duplicateTab(id: tab.id)
+                #if targetEnvironment(macCatalyst)
+                MacDesktopFeedbackStore.shared.showHUD(symbol: "plus.square.on.square", title: "已复制标签页", shortcut: "⌥⌘D")
+                #endif
+            }
+        case .copyURL:
+            if let tab = activeTab, !tab.isHome, !tab.url.isEmpty {
+                UIPasteboard.general.string = tab.url
+                #if targetEnvironment(macCatalyst)
+                MacDesktopFeedbackStore.shared.showHUD(symbol: "doc.on.doc.fill", title: "已复制当前网页链接", shortcut: "⇧⌘C")
+                #endif
+            }
         case .focusAddressBar:
             closeNovelSession()
             omnibox.beginEditing()
         case .reload:
             reloadActiveTab()
+            #if targetEnvironment(macCatalyst)
+            MacDesktopFeedbackStore.shared.showHUD(symbol: "arrow.clockwise", title: "重新载入页面", shortcut: "⌘R")
+            #endif
         case .back:
             goBack()
         case .forward:
@@ -396,17 +426,39 @@ extension BrowserShellView {
             tabManager.switchTab(by: -1)
         case .toggleSidebar:
             togglePadSidebar()
+            #if targetEnvironment(macCatalyst)
+            MacDesktopFeedbackStore.shared.showHUD(
+                symbol: "sidebar.left",
+                title: showPadSidebar ? "已展开侧边栏" : "已隐藏侧边栏",
+                shortcut: "⌃⌘S"
+            )
+            #endif
         case .zoomIn:
             if let tab = activeTab, !tab.isHome {
-                _ = tabManager.zoomIn(tabId: tab.id)
+                let next = tabManager.zoomIn(tabId: tab.id)
+                #if targetEnvironment(macCatalyst)
+                MacDesktopFeedbackStore.shared.showHUD(symbol: "plus.magnifyingglass", title: "页面缩放 \(next)%", shortcut: "⌘+")
+                #else
+                _ = next
+                #endif
             }
         case .zoomOut:
             if let tab = activeTab, !tab.isHome {
-                _ = tabManager.zoomOut(tabId: tab.id)
+                let next = tabManager.zoomOut(tabId: tab.id)
+                #if targetEnvironment(macCatalyst)
+                MacDesktopFeedbackStore.shared.showHUD(symbol: "minus.magnifyingglass", title: "页面缩放 \(next)%", shortcut: "⌘-")
+                #else
+                _ = next
+                #endif
             }
         case .zoomReset:
             if let tab = activeTab, !tab.isHome {
-                _ = tabManager.resetZoom(tabId: tab.id)
+                let next = tabManager.resetZoom(tabId: tab.id)
+                #if targetEnvironment(macCatalyst)
+                MacDesktopFeedbackStore.shared.showHUD(symbol: "1.magnifyingglass", title: "恢复实际大小 \(next)%", shortcut: "⌘0")
+                #else
+                _ = next
+                #endif
             }
         case .bookmarks:
             showBookmarks = true
@@ -416,6 +468,10 @@ extension BrowserShellView {
             showDownloads = true
         case .settings:
             openSettings()
+        case .showShortcuts:
+            #if targetEnvironment(macCatalyst)
+            MacDesktopFeedbackStore.shared.toggleShortcutsOverlay()
+            #endif
         }
     }
 

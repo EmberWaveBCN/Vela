@@ -1,13 +1,12 @@
 name: Build macOS (Mac Catalyst)
 
-# Builds Vela as a Mac Catalyst desktop app on a GitHub-hosted macOS runner,
-# ad-hoc signs it for Apple Silicon and Intel Macs, and packages both a
-# drag-to-Applications .dmg and a .zip archive.
+# Builds Vela as a Mac Catalyst desktop app on a GitHub-hosted Apple Silicon
+# macOS runner, ad-hoc signs it, and packages both a drag-to-Applications .dmg
+# and a .zip archive.
 #
-# Because the bundle is ad-hoc signed (no paid Apple Developer ID / notarization),
-# macOS Gatekeeper may quarantine downloaded copies on first launch. Dragging
-# Vela.app into /Applications and running `xattr -cr /Applications/Vela.app`
-# (or approving it in System Settings -> Privacy & Security) lets it launch.
+# Normal branch pushes build `arm64` (Apple Silicon) for maximum speed; tagged
+# releases (`v*`) automatically build `universal` (`arm64 + x86_64`), and manual
+# dispatches can pick any architecture.
 
 on:
   push:
@@ -26,23 +25,21 @@ on:
           - Release
           - Debug
       runner:
-        description: "Runner image. macos-26-intel (default) and macos-26 ship Xcode 26; macos-15-intel and macos-15 ship Xcode 16."
+        description: "Runner image. macos-26 (Apple Silicon, Xcode 26) is fastest; macos-26-intel is available as fallback."
         required: true
-        default: macos-26-intel
+        default: macos-26
         type: choice
         options:
-          - macos-26-intel
           - macos-26
-          - macos-15-intel
-          - macos-15
+          - macos-26-intel
       archs:
-        description: "Target macOS architectures"
+        description: "Target macOS architectures (default: arm64 on branch push, universal on v* tag)"
         required: true
-        default: universal
+        default: arm64
         type: choice
         options:
-          - universal
           - arm64
+          - universal
           - x86_64
       publish_release:
         description: "Upload the built macOS .dmg and .zip to GitHub Releases"
@@ -64,12 +61,20 @@ jobs:
       version: ${{ steps.package.outputs.version }}
       dmg_name: ${{ steps.package.outputs.dmg_name }}
       zip_name: ${{ steps.package.outputs.zip_name }}
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
-    timeout-minutes: 45
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 35
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Restore DerivedData build cache
+        uses: actions/cache@v6
+        with:
+          path: build-macos/Build/Intermediates.noindex
+          key: macos-catalyst-${{ runner.os }}-${{ runner.arch }}-${{ inputs.configuration || 'Release' }}-${{ hashFiles('Vela.xcodeproj/project.pbxproj', 'Vela/**/*.swift') }}
+          restore-keys: |
+            macos-catalyst-${{ runner.os }}-${{ runner.arch }}-${{ inputs.configuration || 'Release' }}-
 
       - name: Show toolchain
         run: |
@@ -80,19 +85,38 @@ jobs:
         working-directory: .
         env:
           BUILD_CONFIG: ${{ inputs.configuration || 'Release' }}
-          ARCH_CHOICE: ${{ inputs.archs || 'universal' }}
+          INPUT_ARCHS: ${{ inputs.archs || '' }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          if [ -n "$INPUT_ARCHS" ]; then
+            ARCH_CHOICE="$INPUT_ARCHS"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            ARCH_CHOICE="universal"
+          else
+            ARCH_CHOICE="arm64"
+          fi
+
           case "$ARCH_CHOICE" in
-            universal) BUILD_ARCHS="arm64 x86_64" ;;
-            arm64)     BUILD_ARCHS="arm64" ;;
-            x86_64)    BUILD_ARCHS="x86_64" ;;
+            universal)
+              BUILD_ARCHS="arm64 x86_64"
+              ONLY_ACTIVE="NO"
+              ;;
+            arm64)
+              BUILD_ARCHS="arm64"
+              ONLY_ACTIVE="NO"
+              ;;
+            x86_64)
+              BUILD_ARCHS="x86_64"
+              ONLY_ACTIVE="NO"
+              ;;
             *)
               echo "::error::Unsupported arch choice: $ARCH_CHOICE"
               exit 1
               ;;
           esac
 
+          echo "RESOLVED_ARCH_CHOICE=${ARCH_CHOICE}" >> "$GITHUB_ENV"
           echo "Building Mac Catalyst ($BUILD_CONFIG) for architectures: $BUILD_ARCHS"
           xcodebuild \
             -project Vela.xcodeproj \
@@ -102,7 +126,8 @@ jobs:
             -derivedDataPath build-macos \
             SUPPORTS_MACCATALYST=YES \
             ARCHS="$BUILD_ARCHS" \
-            ONLY_ACTIVE_ARCH=NO \
+            ONLY_ACTIVE_ARCH="$ONLY_ACTIVE" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
@@ -114,7 +139,7 @@ jobs:
         working-directory: .
         env:
           BUILD_CONFIG: ${{ inputs.configuration || 'Release' }}
-          ARCH_CHOICE: ${{ inputs.archs || 'universal' }}
+          ARCH_CHOICE: ${{ env.RESOLVED_ARCH_CHOICE || 'arm64' }}
           MANUAL_TAG: ${{ inputs.release_tag || '' }}
         run: |
           set -euo pipefail
@@ -155,15 +180,12 @@ jobs:
           mkdir -p "$STAGE_DIR/dmg"
           ditto "$APP_PATH" "$STAGE_DIR/dmg/Vela.app"
 
-          # Ad-hoc sign the bundle so Apple Silicon and Intel Macs accept the Mach-O signature.
           codesign --force --deep --sign - "$STAGE_DIR/dmg/Vela.app"
           codesign --verify --deep --strict --verbose=2 "$STAGE_DIR/dmg/Vela.app"
 
-          # Package .zip preserving macOS symlinks, resource forks, and code signatures.
           ditto -c -k --sequesterRsrc --keepParent "$STAGE_DIR/dmg/Vela.app" "$PWD/$ZIP_NAME"
           cp "$PWD/$ZIP_NAME" "$PWD/Vela-macos.zip"
 
-          # Package drag-to-Applications .dmg with first-launch instructions.
           ln -s /Applications "$STAGE_DIR/dmg/Applications"
           cat > "$STAGE_DIR/dmg/安装说明.txt" <<'EOF'
           Vela macOS 桌面版（Mac Catalyst）安装说明
@@ -174,7 +196,7 @@ jobs:
              - 打开“终端”并运行：
                xattr -cr /Applications/Vela.app
              - 或者前往“系统设置 -> 隐私与安全性”，点击底部的“仍要打开”。
-          3. 系统要求：macOS 15.0（Sequoia）或更新版本，支持 Apple Silicon 与 Intel Mac。
+          3. 系统要求：macOS 15.0（Sequoia）或更新版本。
           EOF
 
           hdiutil create \
@@ -192,7 +214,7 @@ jobs:
           ls -lh "$DMG_NAME" "$ZIP_NAME"
 
       - name: Upload macOS DMG
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Vela-macos-dmg
           path: |
@@ -201,7 +223,7 @@ jobs:
           retention-days: 30
 
       - name: Upload macOS ZIP
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Vela-macos-zip
           path: |
@@ -211,7 +233,7 @@ jobs:
 
       - name: Upload macOS dSYM bundle
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Vela-macos-dSYM
           path: build-macos/Build/Products/${{ inputs.configuration || 'Release' }}-maccatalyst/*.dSYM
@@ -220,7 +242,7 @@ jobs:
 
       - name: Upload build logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-macos-logs
           path: |
@@ -237,16 +259,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download macOS DMG
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: Vela-macos-dmg
           path: release-assets
 
       - name: Download macOS ZIP
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: Vela-macos-zip
           path: release-assets

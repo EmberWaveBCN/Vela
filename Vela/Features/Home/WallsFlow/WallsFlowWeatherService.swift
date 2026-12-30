@@ -2,8 +2,11 @@
 //  WallsFlowWeatherService.swift
 //  Vela
 //
-//  Lightweight, privacy-friendly keyless weather widget powered by Open-Meteo.
-//  Caches results locally for 30 minutes and gracefully hides if offline.
+//  Fast, privacy-friendly keyless weather widget powered by Open-Meteo:
+//  - Reuses a persistent HTTP/2 keep-alive URLSession for snappy city switching
+//  - Caches geocoded city coordinates and recent snapshots locally
+//  - Normalizes Chinese suffixes (市/区/县) so searches always resolve cleanly
+//  - Exposes live loading & error feedback for responsive UI updates
 //
 
 import Foundation
@@ -23,64 +26,125 @@ public struct WallsFlowWeatherSnapshot: Equatable, Sendable {
 public final class WallsFlowWeatherService {
     public static let shared = WallsFlowWeatherService()
 
+    public static let quickCities: [String] = [
+        "北京", "上海", "武汉", "广州", "深圳", "杭州", "成都", "东京"
+    ]
+
     public private(set) var snapshot: WallsFlowWeatherSnapshot? = nil
     public private(set) var isLoading: Bool = false
+    public private(set) var lastError: String? = nil
 
     @ObservationIgnored private var lastRequestedCity: String = ""
     @ObservationIgnored private var activeTask: Task<Void, Never>?
+    @ObservationIgnored private var coordCache: [String: GeoPlace] = [:]
+    @ObservationIgnored private var snapshotCache: [String: WallsFlowWeatherSnapshot] = [:]
+
+    private static let sharedSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 6
+        config.timeoutIntervalForResource = 10
+        config.waitsForConnectivity = false
+        config.httpMaximumConnectionsPerHost = 4
+        return URLSession(configuration: config)
+    }()
+
+    private struct GeoPlace: Sendable {
+        let name: String
+        let latitude: Double
+        let longitude: Double
+    }
 
     public func refreshIfNeeded(city rawCity: String, force: Bool = false) {
         let city = rawCity.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !city.isEmpty else {
+            activeTask?.cancel()
             snapshot = nil
+            lastError = nil
+            isLoading = false
             return
         }
+
+        let cacheKey = city.lowercased()
+        if !force, let cached = snapshotCache[cacheKey],
+           Date().timeIntervalSince(cached.fetchedAt) < 900 {
+            lastRequestedCity = city
+            snapshot = cached
+            lastError = nil
+            isLoading = false
+            return
+        }
+
         if !force,
            let current = snapshot,
            lastRequestedCity == city,
-           Date().timeIntervalSince(current.fetchedAt) < 1800 {
+           Date().timeIntervalSince(current.fetchedAt) < 900 {
             return
         }
+
         lastRequestedCity = city
+        lastError = nil
         activeTask?.cancel()
         isLoading = true
 
+        let cachedCoord = coordCache[cacheKey]
         activeTask = Task { @MainActor [weak self] in
-            defer { self?.isLoading = false }
-            guard let result = await Self.fetchWeather(for: city) else { return }
+            guard let self else { return }
+            let outcome = await Self.fetchWeather(for: city, cachedPlace: cachedCoord)
             guard !Task.isCancelled else { return }
-            self?.snapshot = result
+            self.isLoading = false
+            switch outcome {
+            case let .success(pair):
+                self.coordCache[cacheKey] = pair.place
+                self.snapshotCache[cacheKey] = pair.snapshot
+                self.snapshot = pair.snapshot
+                self.lastError = nil
+            case let .failure(message):
+                self.lastError = message
+            }
         }
     }
 
-    private static func fetchWeather(for city: String) async -> WallsFlowWeatherSnapshot? {
-        guard let encoded = city.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let geoURL = URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(encoded)&count=1&language=zh&format=json") else {
-            return nil
+    private enum FetchOutcome: Sendable {
+        case success((place: GeoPlace, snapshot: WallsFlowWeatherSnapshot))
+        case failure(String)
+    }
+
+    private static func normalizedCandidates(for city: String) -> [String] {
+        var list = [city]
+        let suffixes = ["市", "区", "县"]
+        for suffix in suffixes where city.hasSuffix(suffix) && city.count > 1 {
+            let trimmed = String(city.dropLast(suffix.count))
+            if !list.contains(trimmed) {
+                list.append(trimmed)
+            }
         }
+        return list
+    }
 
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 8
-        config.timeoutIntervalForResource = 12
-        let session = URLSession(configuration: config)
-        defer { session.invalidateAndCancel() }
-
+    private static func fetchWeather(for city: String, cachedPlace: GeoPlace?) async -> FetchOutcome {
         do {
-            let (geoData, geoResp) = try await session.data(from: geoURL)
-            guard (geoResp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            let geo = try JSONDecoder().decode(GeoResponse.self, from: geoData)
-            guard let place = geo.results?.first else { return nil }
+            let place: GeoPlace
+            if let cachedPlace {
+                place = cachedPlace
+            } else if let resolved = try await resolvePlace(for: city) {
+                place = resolved
+            } else {
+                return .failure("未找到城市「\(city)」，请尝试输入简短城市名")
+            }
 
             guard let weatherURL = URL(
                 string: "https://api.open-meteo.com/v1/forecast?latitude=\(place.latitude)&longitude=\(place.longitude)&current=temperature_2m,weather_code&timezone=auto"
-            ) else { return nil }
+            ) else {
+                return .failure("天气服务地址无效")
+            }
 
-            let (weatherData, weatherResp) = try await session.data(from: weatherURL)
-            guard (weatherResp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            let (weatherData, weatherResp) = try await sharedSession.data(from: weatherURL)
+            guard (weatherResp as? HTTPURLResponse)?.statusCode == 200 else {
+                return .failure("天气服务暂时不可用")
+            }
             let forecast = try JSONDecoder().decode(ForecastResponse.self, from: weatherData)
-
             let mapped = mapWMO(forecast.current.weatherCode)
-            return WallsFlowWeatherSnapshot(
+            let snap = WallsFlowWeatherSnapshot(
                 cityDisplayName: place.name,
                 temperatureCelsius: Int(forecast.current.temperature2m.rounded()),
                 conditionText: mapped.label,
@@ -88,9 +152,28 @@ public final class WallsFlowWeatherService {
                 isSunnyTint: mapped.isWarm,
                 fetchedAt: Date()
             )
+            return .success((place, snap))
+        } catch is CancellationError {
+            return .failure("")
         } catch {
-            return nil
+            return .failure("天气更新超时，请检查网络连接")
         }
+    }
+
+    private static func resolvePlace(for city: String) async throws -> GeoPlace? {
+        for candidate in normalizedCandidates(for: city) {
+            guard let encoded = candidate.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                  let geoURL = URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(encoded)&count=3&language=zh&format=json") else {
+                continue
+            }
+            let (geoData, geoResp) = try await sharedSession.data(from: geoURL)
+            guard (geoResp as? HTTPURLResponse)?.statusCode == 200 else { continue }
+            let geo = try JSONDecoder().decode(GeoResponse.self, from: geoData)
+            if let first = geo.results?.first {
+                return GeoPlace(name: first.name, latitude: first.latitude, longitude: first.longitude)
+            }
+        }
+        return nil
     }
 
     private static func mapWMO(_ code: Int) -> (label: String, symbol: String, isWarm: Bool) {

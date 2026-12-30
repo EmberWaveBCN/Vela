@@ -33,6 +33,16 @@ struct BrowserCommands: Commands {
             }
             .keyboardShortcut("w", modifiers: .command)
 
+            Button("复制当前标签页") {
+                center.perform(.duplicateTab)
+            }
+            .keyboardShortcut("d", modifiers: [.command, .option])
+
+            Button("复制当前网页链接") {
+                center.perform(.copyURL)
+            }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+
             Divider()
 
             Button("聚焦地址栏") {
@@ -129,6 +139,11 @@ struct BrowserCommands: Commands {
                 center.perform(.settings)
             }
             .keyboardShortcut(",", modifiers: .command)
+
+            Button("快捷键与手势指南…") {
+                center.perform(.showShortcuts)
+            }
+            .keyboardShortcut("/", modifiers: .command)
         }
     }
 }

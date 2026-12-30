@@ -84,4 +84,7 @@ public enum BrowserCommand: String, CaseIterable, Sendable {
     case history
     case downloads
     case settings
+    case copyURL
+    case duplicateTab
+    case showShortcuts
 }

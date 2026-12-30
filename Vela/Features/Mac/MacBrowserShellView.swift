@@ -66,8 +66,17 @@ extension BrowserShellView {
 
                 contentSurface
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay {
+                        MacActionHUDOverlay(feedback: MacDesktopFeedbackStore.shared)
+                    }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .overlay {
+            if MacDesktopFeedbackStore.shared.isShortcutsOverlayVisible {
+                MacShortcutsOverlay(feedback: MacDesktopFeedbackStore.shared)
+                    .zIndex(50)
+            }
         }
         .animation(BrowserMotion.chrome(reduceMotion), value: showPadSidebar)
         .onChange(of: showMenu) { wasOpen, isOpen in
@@ -434,7 +443,7 @@ extension BrowserShellView {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MacHoverToolbarButtonStyle(accent: palette.accent))
         .disabled(!isEnabled)
         .help(help)
     }

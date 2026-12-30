@@ -224,132 +224,15 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         include:
           - device: iPhone
-            label: iPhone-unit
-            selection: >-
-              -skip-testing:VelaTests/WebNavigationIntegrationTests
-              -skip-testing:VelaTests/ShowcaseScreenshotTests
-              -skip-testing:VelaTests/CompletionRegressionTests
-              -skip-testing:VelaTests/UIAndFilterRegressionTests
-              -skip-testing:VelaTests/PublicWebSmokeTests
-              -skip-testing:VelaTests/PageBridgeIntegrityTests
-              -skip-testing:VelaTests/PrivateSessionLifecycleTests
-              -skip-testing:VelaTests/PrivateSessionStoreTests
-              -skip-testing:VelaTests/ScriptStorageIntegrationTests
-              -skip-testing:VelaTests/DownloadSegmentationTests
-              -skip-testing:VelaTests/AppProxyTests
-              -skip-testing:VelaTests/SecureDnsTests
-              -skip-testing:VelaTests/TabManagerTests
-              -skip-testing:VelaTests/TabLoadStateTests
-              -skip-testing:VelaTests/TabCloseCleanupTests
-              -skip-testing:VelaTests/TabOverviewLiveHandoffTests
-              -skip-testing:VelaTests/SiteIconDiscoveryTests
-              -skip-testing:VelaTests/SiteIconLoaderTests
-              -skip-testing:VelaTests/DownloadRepositoryTests
-              -skip-testing:VelaTests/DownloadEnhancementTests
-              -skip-testing:VelaTests/UserScriptTests
-              -skip-testing:VelaTests/BundledUserScriptTests
-              -skip-testing:VelaTests/FilterSubscriptionTests
-              -skip-testing:VelaTests/AdBlockContentRuleCompilationTests
-              -skip-testing:VelaTests/PrivateDownloadIsolationTests
-              -skip-testing:VelaTests/PrivateSessionStartTests
-              -skip-testing:VelaTests/OfflinePageTests
-              -skip-testing:VelaTests/WebDAVSyncTests
-          - device: iPhone
-            label: iPhone-integration
-            selection: >-
-              -only-testing:VelaTests/WebNavigationIntegrationTests
-              -only-testing:VelaTests/ShowcaseScreenshotTests
-              -only-testing:VelaTests/CompletionRegressionTests
-              -only-testing:VelaTests/UIAndFilterRegressionTests
-              -only-testing:VelaTests/PublicWebSmokeTests
-              -only-testing:VelaTests/PageBridgeIntegrityTests
-              -only-testing:VelaTests/PrivateSessionLifecycleTests
-              -only-testing:VelaTests/PrivateSessionStoreTests
-              -only-testing:VelaTests/ScriptStorageIntegrationTests
-              -only-testing:VelaTests/DownloadSegmentationTests
-              -only-testing:VelaTests/AppProxyTests
-              -only-testing:VelaTests/SecureDnsTests
-              -only-testing:VelaTests/TabManagerTests
-              -only-testing:VelaTests/TabLoadStateTests
-              -only-testing:VelaTests/TabCloseCleanupTests
-              -only-testing:VelaTests/TabOverviewLiveHandoffTests
-              -only-testing:VelaTests/SiteIconDiscoveryTests
-              -only-testing:VelaTests/SiteIconLoaderTests
-              -only-testing:VelaTests/DownloadRepositoryTests
-              -only-testing:VelaTests/DownloadEnhancementTests
-              -only-testing:VelaTests/UserScriptTests
-              -only-testing:VelaTests/BundledUserScriptTests
-              -only-testing:VelaTests/FilterSubscriptionTests
-              -only-testing:VelaTests/AdBlockContentRuleCompilationTests
-              -only-testing:VelaTests/PrivateDownloadIsolationTests
-              -only-testing:VelaTests/PrivateSessionStartTests
-              -only-testing:VelaTests/OfflinePageTests
-              -only-testing:VelaTests/WebDAVSyncTests
+            label: iPhone
+            selection: "-only-testing:VelaTests"
           - device: iPad
-            label: iPad-unit
-            selection: >-
-              -skip-testing:VelaTests/WebNavigationIntegrationTests
-              -skip-testing:VelaTests/ShowcaseScreenshotTests
-              -skip-testing:VelaTests/CompletionRegressionTests
-              -skip-testing:VelaTests/UIAndFilterRegressionTests
-              -skip-testing:VelaTests/PublicWebSmokeTests
-              -skip-testing:VelaTests/PageBridgeIntegrityTests
-              -skip-testing:VelaTests/PrivateSessionLifecycleTests
-              -skip-testing:VelaTests/PrivateSessionStoreTests
-              -skip-testing:VelaTests/ScriptStorageIntegrationTests
-              -skip-testing:VelaTests/DownloadSegmentationTests
-              -skip-testing:VelaTests/AppProxyTests
-              -skip-testing:VelaTests/SecureDnsTests
-              -skip-testing:VelaTests/TabManagerTests
-              -skip-testing:VelaTests/TabLoadStateTests
-              -skip-testing:VelaTests/TabCloseCleanupTests
-              -skip-testing:VelaTests/TabOverviewLiveHandoffTests
-              -skip-testing:VelaTests/SiteIconDiscoveryTests
-              -skip-testing:VelaTests/SiteIconLoaderTests
-              -skip-testing:VelaTests/DownloadRepositoryTests
-              -skip-testing:VelaTests/DownloadEnhancementTests
-              -skip-testing:VelaTests/UserScriptTests
-              -skip-testing:VelaTests/BundledUserScriptTests
-              -skip-testing:VelaTests/FilterSubscriptionTests
-              -skip-testing:VelaTests/AdBlockContentRuleCompilationTests
-              -skip-testing:VelaTests/PrivateDownloadIsolationTests
-              -skip-testing:VelaTests/PrivateSessionStartTests
-              -skip-testing:VelaTests/OfflinePageTests
-              -skip-testing:VelaTests/WebDAVSyncTests
-          - device: iPad
-            label: iPad-integration
-            selection: >-
-              -only-testing:VelaTests/WebNavigationIntegrationTests
-              -only-testing:VelaTests/ShowcaseScreenshotTests
-              -only-testing:VelaTests/CompletionRegressionTests
-              -only-testing:VelaTests/UIAndFilterRegressionTests
-              -only-testing:VelaTests/PublicWebSmokeTests
-              -only-testing:VelaTests/PageBridgeIntegrityTests
-              -only-testing:VelaTests/PrivateSessionLifecycleTests
-              -only-testing:VelaTests/PrivateSessionStoreTests
-              -only-testing:VelaTests/ScriptStorageIntegrationTests
-              -only-testing:VelaTests/DownloadSegmentationTests
-              -only-testing:VelaTests/AppProxyTests
-              -only-testing:VelaTests/SecureDnsTests
-              -only-testing:VelaTests/TabManagerTests
-              -only-testing:VelaTests/TabLoadStateTests
-              -only-testing:VelaTests/TabCloseCleanupTests
-              -only-testing:VelaTests/TabOverviewLiveHandoffTests
-              -only-testing:VelaTests/SiteIconDiscoveryTests
-              -only-testing:VelaTests/SiteIconLoaderTests
-              -only-testing:VelaTests/DownloadRepositoryTests
-              -only-testing:VelaTests/DownloadEnhancementTests
-              -only-testing:VelaTests/UserScriptTests
-              -only-testing:VelaTests/BundledUserScriptTests
-              -only-testing:VelaTests/FilterSubscriptionTests
-              -only-testing:VelaTests/AdBlockContentRuleCompilationTests
-              -only-testing:VelaTests/PrivateDownloadIsolationTests
-              -only-testing:VelaTests/PrivateSessionStartTests
-              -only-testing:VelaTests/OfflinePageTests
-              -only-testing:VelaTests/WebDAVSyncTests
+            label: iPad
+            selection: "-only-testing:VelaTests"
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 35
 

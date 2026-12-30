@@ -25,13 +25,13 @@ on:
           - Release
           - Debug
       runner:
-        description: "Runner image. macos-26 (Apple Silicon, Xcode 26) is fastest; macos-26-intel is available as fallback."
+        description: "Runner image. macos-26-intel (default) avoids GitHub's arm64 15m queue cap; macos-26 (Apple Silicon) is faster when capacity is free."
         required: true
-        default: macos-26
+        default: macos-26-intel
         type: choice
         options:
-          - macos-26
           - macos-26-intel
+          - macos-26
       archs:
         description: "Target macOS architectures (default: arm64 on branch push, universal on v* tag)"
         required: true
@@ -61,7 +61,7 @@ jobs:
       version: ${{ steps.package.outputs.version }}
       dmg_name: ${{ steps.package.outputs.dmg_name }}
       zip_name: ${{ steps.package.outputs.zip_name }}
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 35
 
     steps:

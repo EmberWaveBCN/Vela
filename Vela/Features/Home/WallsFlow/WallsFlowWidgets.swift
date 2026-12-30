@@ -2,17 +2,83 @@
 //  WallsFlowWidgets.swift
 //  Vela
 //
-//  WallsFlow-inspired desktop floating glass widgets:
+//  WallsFlow-inspired floating glass widgets for iPhone, iPad, and macOS:
 //  - Pomodoro Focus Timer (with live MM:SS readout & custom presets)
-//  - Ambient Soundscape Mixer popover
-//  - To-Do List & Scratchpad Notes popover
-//  - Appearance & Wallpaper Customizer popover (Wallpapers, Atmosphere, Modules, Theme)
+//  - Ambient Soundscape Mixer
+//  - To-Do List & Scratchpad Notes
+//  - Appearance & Wallpaper Customizer (Wallpapers + Photos/Files import,
+//    Atmosphere, Modules, Tide/Ember/Frost Theme)
 //
 
-#if targetEnvironment(macCatalyst)
+import CoreTransferable
 import Observation
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
+
+// MARK: - PhotosPicker Video Transferable
+
+struct WallsFlowPickedMovie: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { movie in
+            SentTransferredFile(movie.url)
+        } importing: { received in
+            let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("wallsflow-picked-\(UUID().uuidString).\(ext)")
+            if FileManager.default.fileExists(atPath: temp.path) {
+                try? FileManager.default.removeItem(at: temp)
+            }
+            try FileManager.default.copyItem(at: received.file, to: temp)
+            return WallsFlowPickedMovie(url: temp)
+        }
+    }
+}
+
+// MARK: - Adaptive Sheet (iPhone) / Popover (iPad & Mac) Presentation
+
+struct WallsFlowAdaptivePanel<PanelContent: View>: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @Binding var isPresented: Bool
+    let arrowEdge: Edge
+    let detents: Set<PresentationDetent>
+    @ViewBuilder let panelContent: () -> PanelContent
+
+    func body(content: Content) -> some View {
+        if horizontalSizeClass == .compact {
+            content.sheet(isPresented: $isPresented) {
+                panelContent()
+                    .presentationDetents(detents)
+                    .presentationDragIndicator(.visible)
+            }
+        } else {
+            content.popover(isPresented: $isPresented, arrowEdge: arrowEdge) {
+                panelContent()
+            }
+        }
+    }
+}
+
+extension View {
+    func wallsFlowPanel<PanelContent: View>(
+        isPresented: Binding<Bool>,
+        arrowEdge: Edge = .bottom,
+        detents: Set<PresentationDetent> = [.medium, .large],
+        @ViewBuilder content: @escaping () -> PanelContent
+    ) -> some View {
+        modifier(
+            WallsFlowAdaptivePanel(
+                isPresented: isPresented,
+                arrowEdge: arrowEdge,
+                detents: detents,
+                panelContent: content
+            )
+        )
+    }
+}
 
 // MARK: - Pomodoro Focus Timer Engine
 
@@ -114,188 +180,198 @@ public final class WallsFlowFocusTimer {
     }
 }
 
-// MARK: - Pomodoro Timer Popover
+// MARK: - Pomodoro Timer Popover / Sheet
 
 struct WallsFlowTimerPopover: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
     let timer: WallsFlowFocusTimer
     let glassPalette: WallsFlowGlassPalette
 
     @State private var customMinutes: Double = 25
 
     var body: some View {
-        VStack(spacing: 16) {
-            HStack {
-                Label("番茄专注", systemImage: "timer")
-                    .font(.system(size: 14, weight: .semibold))
-                Spacer()
-                if timer.completedSessions > 0 {
-                    Text("已完成 \(timer.completedSessions) 轮")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(glassPalette.tintColor.opacity(0.16), in: Capsule())
+        ScrollView {
+            VStack(spacing: 16) {
+                HStack {
+                    Label("番茄专注", systemImage: "timer")
+                        .font(.system(size: 15, weight: .semibold))
+                    Spacer()
+                    if timer.completedSessions > 0 {
+                        Text("已完成 \(timer.completedSessions) 轮")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(glassPalette.tintColor.opacity(0.16), in: Capsule())
+                    }
                 }
-            }
 
-            // Preset selector
-            HStack(spacing: 6) {
-                ForEach(WallsFlowFocusTimer.Preset.allCases) { preset in
-                    let selected = timer.activePreset == preset && timer.totalSeconds == preset.minutes * 60
+                // Preset selector
+                HStack(spacing: 6) {
+                    ForEach(WallsFlowFocusTimer.Preset.allCases) { preset in
+                        let selected = timer.activePreset == preset && timer.totalSeconds == preset.minutes * 60
+                        Button {
+                            timer.selectPreset(preset)
+                            customMinutes = Double(preset.minutes)
+                        } label: {
+                            Text("\(preset.rawValue) \(preset.minutes)分")
+                                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(selected ? glassPalette.tintColor.opacity(0.24) : Color.primary.opacity(0.06))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                // Ring + countdown
+                ZStack {
+                    Circle()
+                        .stroke(Color.primary.opacity(0.1), lineWidth: 6)
+                    Circle()
+                        .trim(from: 0, to: max(0.001, timer.progress))
+                        .stroke(glassPalette.tintColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.linear(duration: 0.35), value: timer.progress)
+
+                    VStack(spacing: 4) {
+                        Text(timer.formattedTime)
+                            .font(.system(size: 36, weight: .light, design: .rounded).monospacedDigit())
+                        Text(timer.isRunning ? "专注进行中" : (timer.remainingSeconds == 0 ? "本轮已完成" : "准备开始"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 152, height: 152)
+
+                // Custom minutes slider
+                VStack(spacing: 4) {
+                    HStack {
+                        Text("自定义时长")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(Int(customMinutes)) 分钟")
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $customMinutes, in: 5...90, step: 5) { editing in
+                        if !editing {
+                            timer.setCustomMinutes(Int(customMinutes))
+                        }
+                    }
+                    .tint(glassPalette.tintColor)
+                }
+
+                // Action buttons
+                HStack(spacing: 10) {
                     Button {
-                        timer.selectPreset(preset)
-                        customMinutes = Double(preset.minutes)
+                        timer.toggleRunning()
                     } label: {
-                        Text("\(preset.rawValue) \(preset.minutes)分")
-                            .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        Label(timer.isRunning ? "暂停" : "开始专注", systemImage: timer.isRunning ? "pause.fill" : "play.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(selected ? glassPalette.tintColor.opacity(0.24) : Color.primary.opacity(0.06))
-                            )
+                            .padding(.vertical, 10)
+                            .background(glassPalette.tintColor, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                }
-            }
 
-            // Ring + countdown
-            ZStack {
-                Circle()
-                    .stroke(Color.primary.opacity(0.1), lineWidth: 6)
-                Circle()
-                    .trim(from: 0, to: max(0.001, timer.progress))
-                    .stroke(glassPalette.tintColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(.linear(duration: 0.35), value: timer.progress)
-
-                VStack(spacing: 4) {
-                    Text(timer.formattedTime)
-                        .font(.system(size: 36, weight: .light, design: .rounded).monospacedDigit())
-                    Text(timer.isRunning ? "专注进行中" : (timer.remainingSeconds == 0 ? "本轮已完成" : "准备开始"))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 152, height: 152)
-
-            // Custom minutes slider
-            VStack(spacing: 4) {
-                HStack {
-                    Text("自定义时长")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(Int(customMinutes)) 分钟")
-                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Slider(value: $customMinutes, in: 5...90, step: 5) { editing in
-                    if !editing {
-                        timer.setCustomMinutes(Int(customMinutes))
+                    Button {
+                        timer.reset()
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 13, weight: .semibold))
+                            .frame(width: 40, height: 38)
+                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
+                    .buttonStyle(.plain)
+                    .help("重置计时器")
                 }
-                .tint(glassPalette.tintColor)
             }
-
-            // Action buttons
-            HStack(spacing: 10) {
-                Button {
-                    timer.toggleRunning()
-                } label: {
-                    Label(timer.isRunning ? "暂停" : "开始专注", systemImage: timer.isRunning ? "pause.fill" : "play.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(glassPalette.tintColor, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    timer.reset()
-                } label: {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 38, height: 36)
-                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help("重置计时器")
-            }
+            .padding(18)
         }
-        .padding(16)
-        .frame(width: 284)
+        .frame(width: horizontalSizeClass == .compact ? nil : 292)
         .onAppear {
             customMinutes = Double(max(5, min(90, timer.totalSeconds / 60)))
         }
     }
 }
 
-// MARK: - Ambient Soundscape Mixer Popover
+// MARK: - Ambient Soundscape Mixer Popover / Sheet
 
 struct WallsFlowSoundPopover: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
     let audio: WallsFlowAmbientAudio
     let glassPalette: WallsFlowGlassPalette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label("专注白噪音", systemImage: "waveform")
-                    .font(.system(size: 14, weight: .semibold))
-                Spacer()
-                Button {
-                    audio.togglePlay()
-                } label: {
-                    Label(audio.isPlaying ? "停止" : "播放", systemImage: audio.isPlaying ? "stop.fill" : "play.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(audio.isPlaying ? .white : .primary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(
-                            Capsule()
-                                .fill(audio.isPlaying ? glassPalette.tintColor : Color.primary.opacity(0.08))
-                        )
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Label("专注白噪音", systemImage: "waveform")
+                        .font(.system(size: 15, weight: .semibold))
+                    Spacer()
+                    Button {
+                        audio.togglePlay()
+                    } label: {
+                        Label(audio.isPlaying ? "停止" : "播放", systemImage: audio.isPlaying ? "stop.fill" : "play.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(audio.isPlaying ? .white : .primary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule()
+                                    .fill(audio.isPlaying ? glassPalette.tintColor : Color.primary.opacity(0.08))
+                            )
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-            }
 
-            Text("原生离线合成，可自由混合多种环境声帮助进入心流。")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                Text("原生离线合成，可自由混合多种环境声帮助进入心流。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
 
-            VStack(spacing: 12) {
-                ForEach(WallsFlowSoundChannel.allCases) { channel in
-                    let vol = Binding<Double>(
-                        get: { audio.volume(for: channel) },
-                        set: { audio.setVolume($0, for: channel) }
-                    )
-                    HStack(spacing: 10) {
-                        Image(systemName: channel.symbolName)
-                            .font(.system(size: 13))
-                            .foregroundStyle(vol.wrappedValue > 0.01 ? glassPalette.tintColor : .secondary)
-                            .frame(width: 20)
-                        Text(channel.displayName)
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(width: 56, alignment: .leading)
-                        Slider(value: vol, in: 0...1)
-                            .tint(glassPalette.tintColor)
-                        Text("\(Int((vol.wrappedValue * 100).rounded()))%")
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 34, alignment: .trailing)
+                VStack(spacing: 12) {
+                    ForEach(WallsFlowSoundChannel.allCases) { channel in
+                        let vol = Binding<Double>(
+                            get: { audio.volume(for: channel) },
+                            set: { audio.setVolume($0, for: channel) }
+                        )
+                        HStack(spacing: 10) {
+                            Image(systemName: channel.symbolName)
+                                .font(.system(size: 14))
+                                .foregroundStyle(vol.wrappedValue > 0.01 ? glassPalette.tintColor : .secondary)
+                                .frame(width: 22)
+                            Text(channel.displayName)
+                                .font(.system(size: 13, weight: .medium))
+                                .frame(width: 58, alignment: .leading)
+                            Slider(value: vol, in: 0...1)
+                                .tint(glassPalette.tintColor)
+                            Text("\(Int((vol.wrappedValue * 100).rounded()))%")
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 34, alignment: .trailing)
+                        }
                     }
                 }
             }
+            .padding(18)
         }
-        .padding(16)
-        .frame(width: 300)
+        .frame(width: horizontalSizeClass == .compact ? nil : 308)
     }
 }
 
-// MARK: - To-Do & Quick Notes Popover
+// MARK: - To-Do & Quick Notes Popover / Sheet
 
 struct WallsFlowNotesPopover: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
     let store: WallsFlowStore
     let glassPalette: WallsFlowGlassPalette
 
@@ -316,8 +392,11 @@ struct WallsFlowNotesPopover: View {
                 noteTab
             }
         }
-        .padding(14)
-        .frame(width: 310, height: 340)
+        .padding(16)
+        .frame(
+            width: horizontalSizeClass == .compact ? nil : 316,
+            height: horizontalSizeClass == .compact ? nil : 350
+        )
     }
 
     private var todoTab: some View {
@@ -327,7 +406,7 @@ struct WallsFlowNotesPopover: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 8)
                     .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .onSubmit(submitTodo)
 
@@ -335,7 +414,7 @@ struct WallsFlowNotesPopover: View {
                     Image(systemName: "plus")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 32, height: 32)
                         .background(glassPalette.tintColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -362,7 +441,7 @@ struct WallsFlowNotesPopover: View {
                                     store.toggleTodo(id: item.id)
                                 } label: {
                                     Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
-                                        .font(.system(size: 15))
+                                        .font(.system(size: 16))
                                         .foregroundStyle(item.isCompleted ? glassPalette.tintColor : .secondary)
                                 }
                                 .buttonStyle(.plain)
@@ -378,13 +457,14 @@ struct WallsFlowNotesPopover: View {
                                     store.removeTodo(id: item.id)
                                 } label: {
                                     Image(systemName: "xmark")
-                                        .font(.system(size: 10, weight: .semibold))
+                                        .font(.system(size: 11, weight: .semibold))
                                         .foregroundStyle(.secondary)
+                                        .frame(width: 24, height: 24)
                                 }
                                 .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
                             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                     }
@@ -396,7 +476,7 @@ struct WallsFlowNotesPopover: View {
                         Button("清除已完成") {
                             store.clearCompletedTodos()
                         }
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                         .buttonStyle(.plain)
                     }
@@ -419,7 +499,7 @@ struct WallsFlowNotesPopover: View {
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             Text("内容自动保存在本地，重启浏览器不丢失。")
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         }
     }
@@ -430,20 +510,24 @@ struct WallsFlowNotesPopover: View {
     }
 }
 
-// MARK: - WallsFlow Customize Popover
+// MARK: - WallsFlow Customize Popover / Sheet
 
 struct WallsFlowCustomizePopover: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
     let store: WallsFlowStore
     let onRequestMediaImport: () -> Void
     let onOpenBrowserAppearance: () -> Void
 
     @State private var selectedTab: Int = 0
+    @State private var pickedPhotoItem: PhotosPickerItem? = nil
+    @State private var isImportingPhoto: Bool = false
 
     var body: some View {
         VStack(spacing: 12) {
             HStack {
                 Label("自定义动态主页", systemImage: "sparkles")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                 Spacer()
             }
 
@@ -465,7 +549,15 @@ struct WallsFlowCustomizePopover: View {
             }
         }
         .padding(16)
-        .frame(width: 340, height: 420)
+        .frame(
+            width: horizontalSizeClass == .compact ? nil : 348,
+            height: horizontalSizeClass == .compact ? nil : 450
+        )
+        .onChange(of: pickedPhotoItem) { _, item in
+            guard let item else { return }
+            pickedPhotoItem = nil
+            importFromPhotosPicker(item)
+        }
     }
 
     private var wallpaperTab: some View {
@@ -486,7 +578,7 @@ struct WallsFlowCustomizePopover: View {
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
-                            .frame(height: 66)
+                            .frame(height: 68)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                             VStack(alignment: .leading, spacing: 1) {
@@ -514,18 +606,45 @@ struct WallsFlowCustomizePopover: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
 
+            PhotosPicker(
+                selection: $pickedPhotoItem,
+                matching: .any(of: [.images, .videos])
+            ) {
+                HStack(spacing: 6) {
+                    if isImportingPhoto {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: "photo.on.rectangle.angled")
+                    }
+                    Text(isImportingPhoto ? "正在导入相册壁纸…" : "从相册选择照片或视频")
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(store.preferences.glassPalette.tintColor.opacity(0.20), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(isImportingPhoto)
+
             Button(action: onRequestMediaImport) {
-                Label("选择本地视频（MP4/MOV）或图片…", systemImage: "film.stack")
-                    .font(.system(size: 12, weight: .semibold))
+                Label("从文件选择视频（MP4/MOV）或图片…", systemImage: "film.stack")
+                    .font(.system(size: 12, weight: .medium))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
-                    .background(store.preferences.glassPalette.tintColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
             .buttonStyle(.plain)
 
+            #if targetEnvironment(macCatalyst)
             Text("也可以直接把本地视频或图片拖放到主页任意位置。")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
+            #else
+            Text("支持从系统相册或「文件」App 导入视频循环壁纸与高清静态图。")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            #endif
 
             if store.customVideoURL != nil || store.customImageURL != nil {
                 HStack(spacing: 8) {
@@ -566,15 +685,40 @@ struct WallsFlowCustomizePopover: View {
         }
     }
 
+    private func importFromPhotosPicker(_ item: PhotosPickerItem) {
+        isImportingPhoto = true
+        Task {
+            defer {
+                Task { @MainActor in isImportingPhoto = false }
+            }
+            if let movie = try? await item.loadTransferable(type: WallsFlowPickedMovie.self) {
+                await MainActor.run {
+                    store.importMedia(from: movie.url)
+                    try? FileManager.default.removeItem(at: movie.url)
+                }
+                return
+            }
+            if let data = try? await item.loadTransferable(type: Data.self) {
+                await MainActor.run {
+                    store.importImageData(data, fileExtension: "jpg")
+                }
+                return
+            }
+            await MainActor.run {
+                store.lastImportError = "无法读取所选相册项目，请改选其他图片或视频。"
+            }
+        }
+    }
+
     private var atmosphereTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("背景暗化遮罩")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                     Spacer()
                     Text("\(Int((store.preferences.dimOpacity * 100).rounded()))%")
-                        .font(.system(size: 11).monospacedDigit())
+                        .font(.system(size: 12).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
                 Slider(
@@ -590,10 +734,10 @@ struct WallsFlowCustomizePopover: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("背景柔化模糊")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                     Spacer()
                     Text("\(Int(store.preferences.blurRadius.rounded())) pt")
-                        .font(.system(size: 11).monospacedDigit())
+                        .font(.system(size: 12).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
                 Slider(
@@ -613,7 +757,7 @@ struct WallsFlowCustomizePopover: View {
                     set: { store.preferences.isAnimationPaused = $0 }
                 )
             )
-            .font(.system(size: 12))
+            .font(.system(size: 13))
 
             Divider()
 
@@ -630,7 +774,7 @@ struct WallsFlowCustomizePopover: View {
                         Label(effect.displayName, systemImage: effect.symbolName)
                             .font(.system(size: 12, weight: active ? .semibold : .regular))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 9)
                             .background(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(active ? store.preferences.glassPalette.tintColor.opacity(0.24) : Color.primary.opacity(0.06))
@@ -643,7 +787,7 @@ struct WallsFlowCustomizePopover: View {
     }
 
     private var modulesTab: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 11) {
             Toggle("显示时钟与日期", isOn: binding(\.showsClock))
             if store.preferences.showsClock {
                 Toggle("使用 24 小时制", isOn: binding(\.uses24HourClock))
@@ -654,7 +798,7 @@ struct WallsFlowCustomizePopover: View {
             Toggle("显示快捷网站网格", isOn: binding(\.showsShortcuts))
             Toggle("显示底部专注小组件（番茄钟/白噪音/待办）", isOn: binding(\.showsWidgets))
         }
-        .font(.system(size: 12))
+        .font(.system(size: 13))
     }
 
     private var themeTab: some View {
@@ -681,8 +825,8 @@ struct WallsFlowCustomizePopover: View {
                                 .foregroundStyle(option.tintColor)
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
                     .background(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .fill(selected ? option.tintColor.opacity(0.18) : Color.primary.opacity(0.05))
@@ -694,14 +838,14 @@ struct WallsFlowCustomizePopover: View {
             Divider()
 
             Toggle("启用 WallsFlow 动态主页", isOn: binding(\.useWallsFlowHome))
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
 
             Text("关闭后可切回 Vela 经典极简收藏主页，也可随时在「设置 ▸ 外观」重新开启。")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
 
             Button("前往浏览器外观设置…", action: onOpenBrowserAppearance)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .buttonStyle(.plain)
                 .foregroundStyle(store.preferences.glassPalette.tintColor)
         }
@@ -714,4 +858,3 @@ struct WallsFlowCustomizePopover: View {
         )
     }
 }
-#endif

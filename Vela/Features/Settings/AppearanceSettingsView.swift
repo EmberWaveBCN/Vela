@@ -237,7 +237,6 @@ struct AppearanceSettingsView: View {
 
                 // MARK: 4. 主页与图标
                 Section {
-                    #if targetEnvironment(macCatalyst)
                     Toggle(isOn: Binding(
                         get: { WallsFlowStore.shared.preferences.useWallsFlowHome },
                         set: { WallsFlowStore.shared.preferences.useWallsFlowHome = $0 }
@@ -256,7 +255,6 @@ struct AppearanceSettingsView: View {
                             }
                         }
                     }
-                    #endif
 
                     NavigationLink {
                         CustomHomeSettingsView()

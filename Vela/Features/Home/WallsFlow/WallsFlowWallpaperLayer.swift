@@ -2,14 +2,14 @@
 //  WallsFlowWallpaperLayer.swift
 //  Vela
 //
-//  Full-bleed live wallpaper engine for the macOS WallsFlow new-tab page:
+//  Full-bleed live wallpaper engine for the WallsFlow new-tab page across
+//  iPhone, iPad, and macOS:
 //  - 6 built-in GPU-accelerated animated scenes (zero bundled video bloat)
 //  - Seamless looping local video wallpaper via AVQueuePlayer + AVPlayerLooper
 //  - Local high-resolution image wallpaper
 //  - Configurable blur, dimming scrim, pause toggle, and seasonal particles
 //
 
-#if targetEnvironment(macCatalyst)
 import AVFoundation
 import SwiftUI
 import UIKit
@@ -532,4 +532,3 @@ private struct WallsFlowParticleOverlay: View {
         return x - floor(x)
     }
 }
-#endif

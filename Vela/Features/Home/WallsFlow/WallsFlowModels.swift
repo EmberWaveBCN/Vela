@@ -2,12 +2,12 @@
 //  WallsFlowModels.swift
 //  Vela
 //
-//  Persistent state and media storage for the WallsFlow-inspired macOS
-//  desktop new-tab dashboard: live scenes, local video/image wallpapers,
-//  dim/blur/particle atmosphere, glass palettes, daily mantra, and to-dos.
+//  Persistent state and media storage for the WallsFlow-inspired new-tab
+//  dashboard across iPhone, iPad, and macOS: live scenes, local video/image
+//  wallpapers, dim/blur/particle atmosphere, glass palettes, daily mantra,
+//  and to-dos.
 //
 
-#if targetEnvironment(macCatalyst)
 import Foundation
 import Observation
 import SwiftUI
@@ -293,6 +293,27 @@ public final class WallsFlowStore {
         }
     }
 
+    public func importImageData(_ data: Data, fileExtension: String = "jpg") {
+        lastImportError = nil
+        let ext = fileExtension.lowercased().isEmpty ? "jpg" : fileExtension.lowercased()
+        let fileManager = FileManager.default
+        let dir = Self.mediaDirectory
+        let targetName = "custom-image-\(Int(Date().timeIntervalSince1970)).\(ext)"
+        let targetURL = dir.appendingPathComponent(targetName)
+
+        do {
+            try data.write(to: targetURL, options: .atomic)
+            if let old = preferences.customImageFilename, old != targetName {
+                try? fileManager.removeItem(at: dir.appendingPathComponent(old))
+            }
+            preferences.customImageFilename = targetName
+            preferences.wallpaper = .customImage
+            mediaRevision &+= 1
+        } catch {
+            lastImportError = "保存相册图片失败：\(error.localizedDescription)"
+        }
+    }
+
     public func addTodo(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -312,4 +333,3 @@ public final class WallsFlowStore {
         preferences.todos.removeAll { $0.isCompleted }
     }
 }
-#endif

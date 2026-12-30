@@ -120,6 +120,21 @@ extension BrowserShellView {
         )
     }
 
+    private var homeChromeSwipeHandler: ((CGFloat) -> Void)? {
+        #if targetEnvironment(macCatalyst)
+        return nil
+        #else
+        return { translation in
+            guard canDragChromeAway else { return }
+            if translation < -48 {
+                setChromeHidden(true)
+            } else if translation > 48 {
+                setChromeHidden(false)
+            }
+        }
+        #endif
+    }
+
     @ViewBuilder
     var mainSurface: some View {
         if let tab = activeTab {
@@ -164,7 +179,6 @@ extension BrowserShellView {
                                     }
                                 )
                             } else {
-                                #if targetEnvironment(macCatalyst)
                                 if WallsFlowStore.shared.preferences.useWallsFlowHome {
                                     WallsFlowHomeView(
                                         settings: env.settings,
@@ -173,6 +187,7 @@ extension BrowserShellView {
                                         tabManager: tabManager,
                                         isPrivate: tab.privacyMode == .private,
                                         onNavigate: { url in navigate(to: url, in: tab) },
+                                        onChromeSwipe: homeChromeSwipeHandler,
                                         onOpenAppearanceSettings: { openSettings(.appearance) }
                                     )
                                 } else {
@@ -183,33 +198,14 @@ extension BrowserShellView {
                                         tabManager: tabManager,
                                         isPrivate: tab.privacyMode == .private,
                                         onNavigate: { url in navigate(to: url, in: tab) },
-                                        onChromeSwipe: nil,
+                                        onChromeSwipe: homeChromeSwipeHandler,
                                         hints: env.hints
                                     )
                                 }
-                                #else
-                                NewTabHomeView(
-                                    settings: env.settings,
-                                    favoritesService: tab.privacyMode == .private
-                                        ? env.services.privateHomeFavorites : env.homeFavorites,
-                                    tabManager: tabManager,
-                                    isPrivate: tab.privacyMode == .private,
-                                    onNavigate: { url in navigate(to: url, in: tab) },
-                                    onChromeSwipe: { translation in
-                                        guard canDragChromeAway else { return }
-                                        if translation < -48 {
-                                            setChromeHidden(true)
-                                        } else if translation > 48 {
-                                            setChromeHidden(false)
-                                        }
-                                    },
-                                    hints: env.hints
-                                )
-                                #endif
                             }
                         }
                     )
-                    .id("home-\(tab.id)-\(env.settings.customHome.mode.rawValue)")
+                    .id("home-\(tab.id)-\(env.settings.customHome.mode.rawValue)-\(WallsFlowStore.shared.preferences.useWallsFlowHome)")
                     #if !targetEnvironment(macCatalyst)
                     .safeAreaInset(edge: .top) { padTopClearance }
                     .safeAreaInset(edge: .bottom) {

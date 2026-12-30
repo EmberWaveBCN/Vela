@@ -7,7 +7,6 @@
 //  locally with independent per-channel volumes and zero external audio files.
 //
 
-#if targetEnvironment(macCatalyst)
 import AudioToolbox
 import AVFoundation
 import CoreAudio
@@ -194,6 +193,12 @@ public final class WallsFlowAmbientAudio {
         guard !isPlaying else { return }
         syncParams()
 
+        #if !targetEnvironment(macCatalyst)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? session.setActive(true)
+        #endif
+
         let audioEngine = AVAudioEngine()
         let outputFormat = audioEngine.outputNode.outputFormat(forBus: 0)
         let sampleRate = outputFormat.sampleRate > 0 ? outputFormat.sampleRate : 44_100
@@ -251,4 +256,3 @@ public final class WallsFlowAmbientAudio {
         }
     }
 }
-#endif

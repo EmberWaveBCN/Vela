@@ -2,14 +2,15 @@
 //  WallsFlowHomeView.swift
 //  Vela
 //
-//  WallsFlow New Tab-inspired homepage across iPhone, iPad, and macOS:
-//  - Full-bleed live/animated/video/image wallpaper (edge-to-edge behind glass chrome)
-//  - Responsive centered minimalist clock, Chinese date, and editable daily mantra
-//  - Floating glass search bar with live search engine switcher
-//  - Centered quick-access website grid synced with HomeFavoritesService
-//  - Adaptive bottom floating bar (compact icon pills + bottom sheets on iPhone;
-//    labeled pills + popovers on iPad and macOS) for Pomodoro, ambient soundscape
-//    mixer, to-do/notes, pause animation, and glass customizer drawer
+//  Authentic WallsFlow New Tab homepage across iPhone, iPad, and macOS:
+//  - Top-left icon-only circles (Focus Soundscape & Notes/To-Do)
+//  - Top-right icon-only circle (Bookmarks)
+//  - Bold centered clock, Chinese date, and keyless live weather
+//  - Minimalist frosted search bar with clean search engine menu
+//  - Horizontally centered shortcut rows + centered "+" add card underneath
+//  - Bottom-left bold greeting & editable italic daily mantra
+//  - Bottom-right circular watch-dial Pomodoro timer + collapsible right drawer (|<- / ->|)
+//  - Real physics particle overlay (snowdrift & UI element snow caps, petals, rain splashes)
 //
 
 import SwiftUI
@@ -25,27 +26,30 @@ struct WallsFlowHomeView: View {
     let isPrivate: Bool
     let onNavigate: (URL) -> Void
     var onChromeSwipe: ((CGFloat) -> Void)? = nil
+    let onOpenBookmarks: () -> Void
     let onOpenAppearanceSettings: () -> Void
 
     @State private var store = WallsFlowStore.shared
     @State private var timer = WallsFlowFocusTimer.shared
     @State private var audio = WallsFlowAmbientAudio.shared
+    @State private var weather = WallsFlowWeatherService.shared
 
     @State private var searchQuery: String = ""
     @State private var isEditingMessage: Bool = false
     @State private var draftMessage: String = ""
     @State private var isDropTargeted: Bool = false
+    @State private var isDrawerOpen: Bool = false
 
-    @State private var showTimerPopover = false
     @State private var showSoundPopover = false
     @State private var showNotesPopover = false
-    @State private var showCustomizePopover = false
     @State private var showMediaImporter = false
 
     @State private var editingFavorite: HomeFavorite? = nil
     @State private var showingNewFavorite = false
     @State private var iconRefreshTokens: [String: Int] = [:]
+    @State private var snowColliders: [WallsFlowColliderSurface] = []
 
+    private let canvasCoordinateSpace = "vela.wallsflow.canvas"
     private var isCompact: Bool { horizontalSizeClass == .compact }
     private var prefs: WallsFlowPreferences { store.preferences }
     private var glassPalette: WallsFlowGlassPalette { prefs.glassPalette }
@@ -55,70 +59,110 @@ struct WallsFlowHomeView: View {
     }
 
     var body: some View {
-        ZStack {
-            WallsFlowWallpaperLayer(
-                wallpaper: prefs.wallpaper,
-                customVideoURL: store.customVideoURL,
-                customImageURL: store.customImageURL,
-                mediaRevision: store.mediaRevision,
-                isPaused: prefs.isAnimationPaused,
-                blurRadius: prefs.blurRadius,
-                dimOpacity: prefs.dimOpacity,
-                particleEffect: prefs.particleEffect,
-                isPrivate: isPrivate
-            )
+        GeometryReader { viewport in
+            let drawerWidth: CGFloat = isCompact
+                ? min(330, viewport.size.width * 0.86)
+                : 326
 
-            VStack(spacing: 0) {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: isCompact ? 18 : 26) {
-                        Spacer(minLength: isCompact ? 18 : 40)
-
-                        if isPrivate {
-                            privateBadge
-                        }
-
-                        if prefs.showsClock {
-                            clockSection
-                        }
-
-                        if prefs.showsGreeting && !isPrivate {
-                            greetingSection
-                        }
-
-                        if prefs.showsSearchBar {
-                            searchBarSection
-                        }
-
-                        if !isPrivate && prefs.showsShortcuts {
-                            shortcutsSection
-                        } else if isPrivate {
-                            privateNoticeCard
-                        }
-
-                        Spacer(minLength: isCompact ? 20 : 44)
-                    }
-                    .frame(maxWidth: 820)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, isCompact ? 16 : 36)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 24)
-                        .onEnded { value in
-                            guard let onChromeSwipe else { return }
-                            if abs(value.translation.height) > abs(value.translation.width) * 1.4 {
-                                onChromeSwipe(value.translation.height)
-                            }
-                        }
+            ZStack {
+                // Layer 1: Full-bleed live / video / static wallpaper
+                WallsFlowWallpaperLayer(
+                    wallpaper: prefs.wallpaper,
+                    customVideoURL: store.customVideoURL,
+                    customImageURL: store.customImageURL,
+                    mediaRevision: store.mediaRevision,
+                    isPaused: prefs.isAnimationPaused,
+                    blurRadius: prefs.blurRadius,
+                    dimOpacity: prefs.dimOpacity,
+                    isPrivate: isPrivate
                 )
 
-                if !isPrivate {
-                    bottomUtilityBar
-                }
-            }
+                // Layer 2: Main interactive WallsFlow dashboard
+                HStack(spacing: 0) {
+                    ZStack {
+                        mainCanvasContent
 
-            if isDropTargeted {
-                dropOverlay
+                        // Layer 3: Real physics particle & snow accumulation overlay
+                        // (sits over the canvas with hit-testing disabled so snow
+                        // visibly accumulates on top of clock, search bar, buttons,
+                        // and along the bottom edge)
+                        if !isPrivate, prefs.particleEffect != .none {
+                            WallsFlowPhysicsOverlay(
+                                effect: prefs.particleEffect,
+                                intensity: prefs.particleIntensity,
+                                isPaused: prefs.isAnimationPaused,
+                                colliders: snowColliders,
+                                resetToken: store.accumulationResetToken
+                            )
+                            .ignoresSafeArea(edges: .bottom)
+                        }
+
+                        // Compact backdrop tap target when drawer is open on iPhone
+                        if isDrawerOpen && isCompact {
+                            Color.black.opacity(0.35)
+                                .ignoresSafeArea()
+                                .onTapGesture {
+                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                        isDrawerOpen = false
+                                    }
+                                }
+                                .transition(.opacity)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .coordinateSpace(name: canvasCoordinateSpace)
+                    .onPreferenceChange(WallsFlowColliderPreferenceKey.self) { next in
+                        if next != snowColliders {
+                            snowColliders = next
+                        }
+                    }
+
+                    // Desktop/iPad side-by-side right settings drawer (matches WallsFlow v14)
+                    if isDrawerOpen && !isCompact && !isPrivate {
+                        WallsFlowRightDrawer(
+                            store: store,
+                            timer: timer,
+                            weather: weather,
+                            onRequestFileImport: { showMediaImporter = true },
+                            onOpenBrowserAppearance: onOpenAppearanceSettings,
+                            onClose: {
+                                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                    isDrawerOpen = false
+                                }
+                            }
+                        )
+                        .frame(width: drawerWidth)
+                        .transition(.move(edge: .trailing))
+                    }
+                }
+
+                // iPhone overlay sliding right drawer
+                if isDrawerOpen && isCompact && !isPrivate {
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        WallsFlowRightDrawer(
+                            store: store,
+                            timer: timer,
+                            weather: weather,
+                            onRequestFileImport: { showMediaImporter = true },
+                            onOpenBrowserAppearance: onOpenAppearanceSettings,
+                            onClose: {
+                                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                    isDrawerOpen = false
+                                }
+                            }
+                        )
+                        .frame(width: drawerWidth)
+                    }
+                    .transition(.move(edge: .trailing))
+                    .zIndex(12)
+                }
+
+                // Drag & drop wallpaper overlay
+                if isDropTargeted {
+                    dropOverlay
+                        .zIndex(20)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -130,6 +174,21 @@ struct WallsFlowHomeView: View {
         ) { result in
             if case let .success(urls) = result, let url = urls.first {
                 store.importMedia(from: url)
+            }
+        }
+        .task(id: "\(prefs.showsWeather)-\(prefs.weatherCity)") {
+            if prefs.showsWeather && !isPrivate {
+                weather.refreshIfNeeded(city: prefs.weatherCity)
+            }
+        }
+        .task(id: prefs.rotationInterval) {
+            guard !isPrivate, let interval = prefs.rotationInterval.seconds else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(interval))
+                guard !Task.isCancelled else { break }
+                if !store.preferences.isAnimationPaused {
+                    store.advanceWallpaperIfRotating()
+                }
             }
         }
         .sheet(item: $editingFavorite) { favorite in
@@ -153,23 +212,240 @@ struct WallsFlowHomeView: View {
         }
     }
 
-    // MARK: - Clock & Date
+    // MARK: - Main Canvas Composition
+
+    private var mainCanvasContent: some View {
+        ZStack {
+            // Centered scrollable hero (clock, weather, search bar, centered shortcuts + "+")
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: isCompact ? 18 : 22) {
+                    Spacer(minLength: isCompact ? 54 : 68)
+
+                    if isPrivate {
+                        privateBadge
+                    }
+
+                    if prefs.showsClock {
+                        clockSection
+                    }
+
+                    if !isPrivate && prefs.showsWeather {
+                        weatherSection
+                    }
+
+                    if prefs.showsSearchBar {
+                        searchBarSection
+                            .padding(.top, isCompact ? 6 : 12)
+                    }
+
+                    if !isPrivate && prefs.showsShortcuts {
+                        shortcutsSection
+                            .padding(.top, 4)
+                    } else if isPrivate {
+                        privateNoticeCard
+                    }
+
+                    // Bottom clearance so scrolled content stays clear of greeting & dial
+                    Spacer(minLength: isCompact ? 120 : 155)
+                }
+                .frame(maxWidth: 880)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, isCompact ? 16 : 36)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24)
+                    .onEnded { value in
+                        guard let onChromeSwipe else { return }
+                        if abs(value.translation.height) > abs(value.translation.width) * 1.4 {
+                            onChromeSwipe(value.translation.height)
+                        }
+                    }
+            )
+
+            // Top-left & Top-right minimalist circular icon-only buttons
+            if !isPrivate && prefs.showsTopCornerTools {
+                VStack {
+                    HStack {
+                        HStack(spacing: 10) {
+                            // Ambient Focus Soundscape circle icon
+                            Button {
+                                showSoundPopover.toggle()
+                            } label: {
+                                topCornerCircleIcon(
+                                    symbol: audio.isPlaying ? "waveform" : "music.note",
+                                    highlighted: audio.isPlaying
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .wallsFlowSnowCollider(
+                                id: "top-music",
+                                coordinateSpaceName: canvasCoordinateSpace,
+                                maxCapHeight: 5.5,
+                                insetX: 4
+                            )
+                            .wallsFlowPanel(isPresented: $showSoundPopover, arrowEdge: .top, detents: [.medium]) {
+                                WallsFlowSoundPopover(audio: audio, glassPalette: glassPalette)
+                            }
+                            .help("专注环境音与白噪音")
+
+                            // Notes & To-Do circle icon
+                            Button {
+                                showNotesPopover.toggle()
+                            } label: {
+                                ZStack(alignment: .topTrailing) {
+                                    topCornerCircleIcon(
+                                        symbol: "doc.text",
+                                        highlighted: false
+                                    )
+                                    if uncompletedTodoCount > 0 {
+                                        Circle()
+                                            .fill(glassPalette.accentColor)
+                                            .frame(width: 7, height: 7)
+                                            .offset(x: -1, y: 1)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .wallsFlowSnowCollider(
+                                id: "top-notes",
+                                coordinateSpaceName: canvasCoordinateSpace,
+                                maxCapHeight: 5.5,
+                                insetX: 4
+                            )
+                            .wallsFlowPanel(isPresented: $showNotesPopover, arrowEdge: .top, detents: [.medium, .large]) {
+                                WallsFlowNotesPopover(store: store, glassPalette: glassPalette)
+                            }
+                            .help("待办清单与快捷便签")
+                        }
+
+                        Spacer()
+
+                        // Top-right Bookmarks circle icon
+                        Button(action: onOpenBookmarks) {
+                            topCornerCircleIcon(symbol: "bookmark.fill", highlighted: false)
+                        }
+                        .buttonStyle(.plain)
+                        .wallsFlowSnowCollider(
+                            id: "top-bookmark",
+                            coordinateSpaceName: canvasCoordinateSpace,
+                            maxCapHeight: 5.5,
+                            insetX: 4
+                        )
+                        .help("打开书签")
+                    }
+                    .padding(.horizontal, isCompact ? 16 : 22)
+                    .padding(.top, isCompact ? 12 : 18)
+
+                    Spacer()
+                }
+            }
+
+            // Bottom-left Editorial Greeting + Bottom-right Circular Pomodoro Dial & Drawer Handle
+            if !isPrivate {
+                VStack {
+                    Spacer()
+
+                    HStack(alignment: .bottom, spacing: 12) {
+                        if prefs.showsGreeting {
+                            bottomLeftGreeting
+                        }
+
+                        Spacer(minLength: 8)
+
+                        HStack(alignment: .bottom, spacing: 10) {
+                            if prefs.showsPomodoroDial && (!isCompact || !isDrawerOpen) {
+                                WallsFlowPomodoroDial(
+                                    timer: timer,
+                                    glassPalette: glassPalette,
+                                    compact: isCompact
+                                )
+                                .padding(.bottom, isCompact ? 8 : 16)
+                                .padding(.trailing, isCompact ? 0 : 12)
+                            }
+
+                            // Right-edge collapsible drawer tab handle (|<- / ->|)
+                            Button {
+                                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                    isDrawerOpen.toggle()
+                                }
+                            } label: {
+                                Image(systemName: isDrawerOpen ? "arrow.right.to.line" : "arrow.left.to.line")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.88))
+                                    .frame(width: 34, height: 34)
+                                    .background {
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(.ultraThinMaterial)
+                                            .environment(\.colorScheme, .dark)
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(Color.black.opacity(0.42))
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .wallsFlowSnowCollider(
+                                id: "drawer-handle",
+                                coordinateSpaceName: canvasCoordinateSpace,
+                                maxCapHeight: 5.5,
+                                insetX: 3
+                            )
+                            .help(isDrawerOpen ? "收起 WallsFlow 设置面板" : "展开 WallsFlow 设置面板")
+                        }
+                    }
+                    .padding(.leading, isCompact ? 16 : 26)
+                    .padding(.trailing, isCompact ? 12 : 12)
+                    .padding(.bottom, isCompact ? 14 : 22)
+                }
+            }
+        }
+    }
+
+    private func topCornerCircleIcon(symbol: String, highlighted: Bool) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(highlighted ? glassPalette.accentColor : .white.opacity(0.88))
+            .frame(width: 36, height: 36)
+            .background {
+                Circle()
+                    .fill(.ultraThinMaterial)
+                    .environment(\.colorScheme, .dark)
+                Circle()
+                    .fill(highlighted ? glassPalette.tintColor.opacity(0.32) : Color.black.opacity(0.42))
+                Circle()
+                    .strokeBorder(
+                        highlighted ? glassPalette.accentColor.opacity(0.55) : Color.white.opacity(0.15),
+                        lineWidth: 0.8
+                    )
+            }
+            .shadow(color: .black.opacity(0.28), radius: 8, y: 3)
+    }
+
+    // MARK: - Bold Iconic Clock & Date
 
     private var clockSection: some View {
         TimelineView(.periodic(from: .now, by: prefs.showsSeconds ? 1 : 15)) { context in
             let now = context.date
             VStack(spacing: isCompact ? 4 : 6) {
                 Text(formattedClock(now))
-                    .font(.system(size: isCompact ? 54 : 78, weight: .ultraLight, design: .rounded).monospacedDigit())
+                    .font(.system(size: isCompact ? 62 : 88, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle(.white)
                     .minimumScaleFactor(0.7)
                     .lineLimit(1)
-                    .shadow(color: .black.opacity(0.32), radius: 14, y: 4)
+                    .shadow(color: .black.opacity(0.35), radius: 16, y: 5)
+                    .padding(.horizontal, 8)
+                    .wallsFlowSnowCollider(
+                        id: "clock-digits",
+                        coordinateSpaceName: canvasCoordinateSpace,
+                        maxCapHeight: 6.5,
+                        insetX: 16
+                    )
 
                 Text(formattedChineseDate(now))
-                    .font(.system(size: isCompact ? 13 : 15, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.88))
-                    .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
+                    .font(.system(size: isCompact ? 14 : 16, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.90))
+                    .shadow(color: .black.opacity(0.32), radius: 6, y: 2)
             }
         }
     }
@@ -188,85 +464,75 @@ struct WallsFlowHomeView: View {
     private func formattedChineseDate(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M月d日 EEEE"
+        formatter.dateFormat = "M月d日EEEE"
         return formatter.string(from: date)
     }
 
-    // MARK: - Greeting / Daily Message
+    // MARK: - Compact Weather Row
 
-    private var greetingSection: some View {
-        Group {
-            if isEditingMessage {
-                HStack(spacing: 8) {
-                    TextField("写下今天的专注目标或每日一句…", text: $draftMessage)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: isCompact ? 14 : 16, weight: .medium))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: isCompact ? .infinity : 420)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(glassBackground(cornerRadius: 12))
-                        .onSubmit {
-                            store.preferences.dailyMessage = draftMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-                            isEditingMessage = false
-                        }
+    @ViewBuilder
+    private var weatherSection: some View {
+        if let snap = weather.snapshot {
+            Button {
+                weather.refreshIfNeeded(city: prefs.weatherCity, force: true)
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: snap.symbolName)
+                        .font(.system(size: isCompact ? 22 : 26, weight: .medium))
+                        .foregroundStyle(snap.isSunnyTint ? Color(red: 1.0, green: 0.78, blue: 0.24) : .white.opacity(0.92))
+                        .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
 
-                    Button("完成") {
-                        store.preferences.dailyMessage = draftMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-                        isEditingMessage = false
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(snap.temperatureCelsius)°C")
+                            .font(.system(size: isCompact ? 17 : 20, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.white)
+                        Text("\(snap.conditionText) · \(snap.cityDisplayName)")
+                            .font(.system(size: isCompact ? 11.5 : 12.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.78))
                     }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(glassPalette.tintColor.opacity(0.78), in: Capsule())
-                    .buttonStyle(.plain)
                 }
-            } else {
-                let text = prefs.dailyMessage.isEmpty ? defaultChineseGreeting() : prefs.dailyMessage
-                Button {
-                    draftMessage = prefs.dailyMessage
-                    isEditingMessage = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(text)
-                            .font(.system(size: isCompact ? 15 : 18, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.94))
-                            .multilineTextAlignment(.center)
-                            .shadow(color: .black.opacity(0.30), radius: 8, y: 2)
-                        Image(systemName: "pencil")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.58))
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-                }
-                .buttonStyle(.plain)
-                .help("点击自定义每日一句")
+                .shadow(color: .black.opacity(0.32), radius: 8, y: 2)
             }
+            .buttonStyle(.plain)
+            .help("点击刷新天气（可在右侧面板小组件中修改城市）")
         }
     }
 
-    private func defaultChineseGreeting() -> String {
-        let hour = Calendar.current.component(.hour, from: Date())
-        switch hour {
-        case 5..<11: return "早上好，愿今天步履从容、专注高效。"
-        case 11..<14: return "中午好，适时小憩片刻再继续出发。"
-        case 14..<18: return "下午好，保持心流，把重要的事一件件做好。"
-        case 18..<23: return "晚上好，静享片刻属于自己的阅读与探索时光。"
-        default: return "夜深了，记得早点休息。"
-        }
-    }
-
-    // MARK: - Centered Glass Search Bar
+    // MARK: - Minimalist Frosted Search Bar
 
     private var searchBarSection: some View {
         let activeEngine = settings.preferences.searchEngine.activeEngine
         let selectable = settings.preferences.searchEngine.selectableEngines
-        let barHeight: CGFloat = isCompact ? 46 : 50
+        let barHeight: CGFloat = isCompact ? 42 : 44
 
-        return HStack(spacing: isCompact ? 8 : 10) {
+        return HStack(spacing: 10) {
+            TextField(
+                "",
+                text: $searchQuery,
+                prompt: Text("搜索网页或输入网址…")
+                    .foregroundStyle(.white.opacity(0.72))
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: isCompact ? 14 : 15, weight: .regular))
+            .foregroundStyle(.white)
+            .tint(glassPalette.accentColor)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.go)
+            .onSubmit(submitSearch)
+
+            if !searchQuery.isEmpty {
+                Button {
+                    searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Subtle search engine switcher + search action on trailing side
             Menu {
                 ForEach(selectable) { engine in
                     Button {
@@ -281,66 +547,45 @@ struct WallsFlowHomeView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: isCompact ? 13 : 14, weight: .semibold))
-                    Text(activeEngine.name)
-                        .font(.system(size: isCompact ? 12 : 13, weight: .semibold))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .bold))
-                        .opacity(0.75)
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, isCompact ? 9 : 11)
-                .padding(.vertical, isCompact ? 6 : 7)
-                .background(Color.white.opacity(0.14), in: Capsule())
+                Text(activeEngine.name)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.10), in: Capsule())
             }
             .buttonStyle(.plain)
-            .help("切换默认搜索引擎")
-
-            TextField(
-                "",
-                text: $searchQuery,
-                prompt: Text(isCompact ? "搜索或输入网址…" : "在 \(activeEngine.name) 中搜索或输入网址…")
-                    .foregroundStyle(.white.opacity(0.64))
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: isCompact ? 14 : 15))
-            .foregroundStyle(.white)
-            .tint(glassPalette.accentColor)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .submitLabel(.go)
-            .onSubmit(submitSearch)
-
-            if !searchQuery.isEmpty {
-                Button {
-                    searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(.white.opacity(0.65))
-                }
-                .buttonStyle(.plain)
-            }
+            .help("切换搜索引擎")
 
             Button(action: submitSearch) {
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: isCompact ? 30 : 32, height: isCompact ? 30 : 32)
-                    .background(glassPalette.tintColor.opacity(0.85), in: Circle())
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .frame(width: 26, height: 26)
             }
             .buttonStyle(.plain)
-            .help("搜索或前往")
+            .help("使用 \(activeEngine.name) 搜索")
         }
-        .padding(.leading, isCompact ? 8 : 10)
-        .padding(.trailing, 7)
-        .frame(maxWidth: 620)
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .frame(maxWidth: 520)
         .frame(height: barHeight)
-        .background(glassBackground(cornerRadius: barHeight / 2))
-        .shadow(color: .black.opacity(0.24), radius: 18, y: 8)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                shape.fill(Color.white.opacity(0.08))
+                shape.strokeBorder(Color.white.opacity(0.24), lineWidth: 0.9)
+            }
+            .environment(\.colorScheme, .dark)
+        }
+        .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
+        .wallsFlowSnowCollider(
+            id: "search-bar",
+            coordinateSpaceName: canvasCoordinateSpace,
+            maxCapHeight: 7.5,
+            insetX: 12
+        )
     }
 
     private func submitSearch() {
@@ -357,78 +602,150 @@ struct WallsFlowHomeView: View {
         }
     }
 
-    // MARK: - Centered Shortcuts Dock / Grid
+    // MARK: - Centered Shortcuts Row + Centered "+" Button Underneath
 
     private var shortcutsSection: some View {
         let favorites = favoritesService.favorites
-        let columns = isCompact
-            ? [GridItem(.adaptive(minimum: 72, maximum: 86), spacing: 10)]
-            : [GridItem(.adaptive(minimum: 84, maximum: 102), spacing: 14)]
-        let cardWidth: CGFloat = isCompact ? 76 : 88
-        let cardHeight: CGFloat = isCompact ? 84 : 92
-        let iconSize: CGFloat = isCompact ? 38 : 44
+        let cardSize: CGFloat = isCompact ? 68 : 74
+        let iconSize: CGFloat = isCompact ? 30 : 34
 
-        return LazyVGrid(columns: columns, spacing: isCompact ? 12 : 16) {
-            ForEach(favorites) { favorite in
-                WallsFlowShortcutCard(
-                    favorite: favorite,
-                    glassPalette: glassPalette,
-                    cardWidth: cardWidth,
-                    cardHeight: cardHeight,
-                    iconSize: iconSize,
-                    refreshToken: iconRefreshTokens[favorite.id] ?? 0,
-                    onOpen: {
-                        if let url = BrowserUrlResolver.storedUrl(favorite.url) {
-                            onNavigate(url)
-                        }
-                    },
-                    onOpenInNewTab: {
-                        if let url = BrowserUrlResolver.storedUrl(favorite.url) {
-                            tabManager.openTab(
-                                url: url,
-                                privacyMode: .regular,
-                                openSource: .shortcut,
-                                activate: false
-                            )
-                        }
-                    },
-                    onEdit: { editingFavorite = favorite },
-                    onRefreshIcon: {
-                        HomeFavoriteIconStore.shared.remove(forKey: favorite.id)
-                        iconRefreshTokens[favorite.id, default: 0] &+= 1
-                    },
-                    onRemove: {
-                        favoritesService.remove(id: favorite.id)
+        return VStack(spacing: isCompact ? 12 : 14) {
+            if !favorites.isEmpty {
+                CenteredWrapLayout(horizontalSpacing: isCompact ? 10 : 12, verticalSpacing: isCompact ? 10 : 12) {
+                    ForEach(favorites) { favorite in
+                        WallsFlowShortcutCard(
+                            favorite: favorite,
+                            cardSize: cardSize,
+                            iconSize: iconSize,
+                            refreshToken: iconRefreshTokens[favorite.id] ?? 0,
+                            onOpen: {
+                                if let url = BrowserUrlResolver.storedUrl(favorite.url) {
+                                    onNavigate(url)
+                                }
+                            },
+                            onOpenInNewTab: {
+                                if let url = BrowserUrlResolver.storedUrl(favorite.url) {
+                                    tabManager.openTab(
+                                        url: url,
+                                        privacyMode: .regular,
+                                        openSource: .shortcut,
+                                        activate: false
+                                    )
+                                }
+                            },
+                            onEdit: { editingFavorite = favorite },
+                            onRefreshIcon: {
+                                HomeFavoriteIconStore.shared.remove(forKey: favorite.id)
+                                iconRefreshTokens[favorite.id, default: 0] &+= 1
+                            },
+                            onRemove: {
+                                favoritesService.remove(id: favorite.id)
+                            }
+                        )
                     }
-                )
+                }
+                .frame(maxWidth: 780)
             }
 
-            // Add shortcut card
+            // Centered subtle "+" add tile directly beneath shortcuts (WallsFlow signature)
             Button {
                 showingNewFavorite = true
             } label: {
-                VStack(spacing: isCompact ? 6 : 8) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white.opacity(0.14))
-                            .frame(width: iconSize + 4, height: iconSize + 4)
-                        Image(systemName: "plus")
-                            .font(.system(size: isCompact ? 16 : 18, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.9))
+                Image(systemName: "plus")
+                    .font(.system(size: isCompact ? 18 : 20, weight: .light))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .frame(width: isCompact ? 48 : 54, height: isCompact ? 48 : 54)
+                    .background {
+                        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        ZStack {
+                            shape.fill(.ultraThinMaterial)
+                            shape.fill(glassPalette.tintColor.opacity(0.22))
+                            shape.fill(Color.black.opacity(0.28))
+                            shape.strokeBorder(glassPalette.accentColor.opacity(0.32), lineWidth: 0.9)
+                        }
+                        .environment(\.colorScheme, .dark)
                     }
-                    Text("添加网站")
-                        .font(.system(size: isCompact ? 11 : 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .lineLimit(1)
-                }
-                .frame(width: cardWidth, height: cardHeight)
-                .background(glassBackground(cornerRadius: 16, extraOpacity: -0.04))
             }
             .buttonStyle(WallsFlowHoverCardStyle())
-            .help("添加快捷网站到主页")
+            .help("添加快捷网站")
         }
-        .frame(maxWidth: 740)
-        .padding(.top, 2)
+    }
+
+    // MARK: - Bottom-Left Editorial Greeting & Daily Mantra
+
+    private var bottomLeftGreeting: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(timeOfDayTitle())
+                .font(.system(size: isCompact ? 22 : 30, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.38), radius: 10, y: 3)
+
+            if isEditingMessage {
+                HStack(spacing: 6) {
+                    TextField("写下今日寄语…", text: $draftMessage)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: isCompact ? 180 : 260)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.black.opacity(0.48), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .onSubmit {
+                            store.preferences.dailyMessage = draftMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+                            isEditingMessage = false
+                        }
+
+                    Button("完成") {
+                        store.preferences.dailyMessage = draftMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+                        isEditingMessage = false
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(glassPalette.tintColor, in: Capsule())
+                    .buttonStyle(.plain)
+                }
+            } else {
+                let subtitle = prefs.dailyMessage.isEmpty ? defaultMantra() : prefs.dailyMessage
+                Button {
+                    draftMessage = prefs.dailyMessage
+                    isEditingMessage = true
+                } label: {
+                    Text(subtitle)
+                        .font(.system(size: isCompact ? 12 : 13.5, weight: .regular).italic())
+                        .foregroundStyle(.white.opacity(0.76))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                }
+                .buttonStyle(.plain)
+                .help("点击自定义每日一句")
+            }
+        }
+        .padding(.bottom, isCompact ? 6 : 12)
+    }
+
+    private func timeOfDayTitle() -> String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        switch hour {
+        case 5..<11: return "早上好"
+        case 11..<14: return "中午好"
+        case 14..<18: return "下午好"
+        case 18..<23: return "晚上好"
+        default: return "夜深了"
+        }
+    }
+
+    private func defaultMantra() -> String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        switch hour {
+        case 5..<11: return "晨光微启，愿今日专注从容。"
+        case 11..<14: return "午间小憩，积蓄灵感再出发。"
+        case 14..<18: return "保持心流，把重要的事一一落地。"
+        case 18..<23: return "暮色渐浓，享受属于自己的静谧时光。"
+        default: return "万籁俱寂，记得早点休息。"
+        }
     }
 
     // MARK: - Private Mode Elements
@@ -459,147 +776,18 @@ struct WallsFlowHomeView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 15)
         .frame(maxWidth: 520)
-        .background(glassBackground(cornerRadius: 16))
-    }
-
-    // MARK: - Bottom Floating Utility Bar
-
-    private var bottomUtilityBar: some View {
-        HStack(spacing: isCompact ? 8 : 10) {
-            if prefs.showsWidgets {
-                // Pomodoro pill
-                Button {
-                    showTimerPopover.toggle()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "timer")
-                            .font(.system(size: 13, weight: .semibold))
-                        if !isCompact || timer.isRunning {
-                            Text(timer.isRunning ? timer.formattedTime : "番茄钟")
-                                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                        }
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, isCompact && !timer.isRunning ? 0 : 12)
-                    .frame(minWidth: 36, minHeight: 36, maxHeight: 36)
-                    .background(glassBackground(cornerRadius: 18, highlighted: timer.isRunning))
-                }
-                .buttonStyle(.plain)
-                .wallsFlowPanel(isPresented: $showTimerPopover, arrowEdge: .bottom, detents: [.medium]) {
-                    WallsFlowTimerPopover(timer: timer, glassPalette: glassPalette)
-                }
-                .help("番茄钟专注计时器")
-
-                // Ambient soundscape pill
-                Button {
-                    showSoundPopover.toggle()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: audio.isPlaying ? "waveform.circle.fill" : "waveform")
-                            .font(.system(size: 13, weight: .semibold))
-                        if !isCompact {
-                            Text(audio.isPlaying ? "白噪音播放中" : "白噪音")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, isCompact ? 0 : 12)
-                    .frame(minWidth: 36, minHeight: 36, maxHeight: 36)
-                    .background(glassBackground(cornerRadius: 18, highlighted: audio.isPlaying))
-                }
-                .buttonStyle(.plain)
-                .wallsFlowPanel(isPresented: $showSoundPopover, arrowEdge: .bottom, detents: [.medium]) {
-                    WallsFlowSoundPopover(audio: audio, glassPalette: glassPalette)
-                }
-                .help("离线专注白噪音混音器")
-
-                // To-Do & Notes pill
-                Button {
-                    showNotesPopover.toggle()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "checklist")
-                            .font(.system(size: 13, weight: .semibold))
-                        if !isCompact {
-                            Text(uncompletedTodoCount > 0 ? "待办（\(uncompletedTodoCount)）" : "待办与便签")
-                                .font(.system(size: 12, weight: .semibold))
-                        } else if uncompletedTodoCount > 0 {
-                            Text("\(uncompletedTodoCount)")
-                                .font(.system(size: 11, weight: .bold).monospacedDigit())
-                        }
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, isCompact && uncompletedTodoCount == 0 ? 0 : 12)
-                    .frame(minWidth: 36, minHeight: 36, maxHeight: 36)
-                    .background(glassBackground(cornerRadius: 18))
-                }
-                .buttonStyle(.plain)
-                .wallsFlowPanel(isPresented: $showNotesPopover, arrowEdge: .bottom, detents: [.medium, .large]) {
-                    WallsFlowNotesPopover(store: store, glassPalette: glassPalette)
-                }
-                .help("待办清单与快捷便签")
-            }
-
-            Spacer(minLength: 4)
-
-            // Quick pause / play wallpaper animation
-            Button {
-                store.preferences.isAnimationPaused.toggle()
-            } label: {
-                Image(systemName: prefs.isAnimationPaused ? "play.fill" : "pause.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(glassBackground(cornerRadius: 18))
-            }
-            .buttonStyle(.plain)
-            .help(prefs.isAnimationPaused ? "恢复动态壁纸动画" : "暂停动态壁纸动画（省电）")
-
-            // Customize wallpaper & dashboard pill
-            Button {
-                showCustomizePopover.toggle()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(isCompact ? "自定义" : "自定义主页")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, isCompact ? 11 : 14)
-                .frame(height: 36)
-                .background(glassBackground(cornerRadius: 18))
-            }
-            .buttonStyle(.plain)
-            .wallsFlowPanel(isPresented: $showCustomizePopover, arrowEdge: .bottom, detents: [.medium, .large]) {
-                WallsFlowCustomizePopover(
-                    store: store,
-                    onRequestMediaImport: {
-                        showCustomizePopover = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            showMediaImporter = true
-                        }
-                    },
-                    onOpenBrowserAppearance: {
-                        showCustomizePopover = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                            onOpenAppearanceSettings()
-                        }
-                    }
-                )
-            }
-            .help("切换壁纸、调整模糊与暗化、管理主页模块")
+        .background {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .environment(\.colorScheme, .dark)
         }
-        .padding(.horizontal, isCompact ? 14 : 22)
-        .padding(.bottom, isCompact ? 10 : 18)
-        .padding(.top, 6)
     }
 
     // MARK: - Drag & Drop Overlay
 
     private var dropOverlay: some View {
         ZStack {
-            Color.black.opacity(0.45)
+            Color.black.opacity(0.48)
                 .ignoresSafeArea()
             VStack(spacing: 12) {
                 Image(systemName: "photo.on.rectangle.angled")
@@ -613,7 +801,11 @@ struct WallsFlowHomeView: View {
                     .foregroundStyle(.white.opacity(0.75))
             }
             .padding(32)
-            .background(glassBackground(cornerRadius: 22, highlighted: true))
+            .background {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .environment(\.colorScheme, .dark)
+            }
         }
     }
 
@@ -639,39 +831,73 @@ struct WallsFlowHomeView: View {
         }
         return true
     }
+}
 
-    // MARK: - Glass Surface Styling
+// MARK: - Centered Multi-Row Flow Layout (Fixes Left-Aligned Grid)
 
-    private func glassBackground(
-        cornerRadius: CGFloat,
-        highlighted: Bool = false,
-        extraOpacity: Double = 0
-    ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        return ZStack {
-            shape.fill(.ultraThinMaterial)
-            shape.fill(
-                highlighted
-                    ? glassPalette.tintColor.opacity(0.42)
-                    : glassPalette.tintColor.opacity(max(0.06, glassPalette.surfaceTintOpacity + extraOpacity))
-            )
-            shape.fill(Color.black.opacity(0.18))
-            shape.strokeBorder(
-                Color.white.opacity(highlighted ? 0.42 : 0.22),
-                lineWidth: 0.9
-            )
+private struct CenteredWrapLayout: Layout {
+    var horizontalSpacing: CGFloat = 12
+    var verticalSpacing: CGFloat = 12
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? 760
+        let rows = computeRows(maxWidth: maxWidth, subviews: subviews)
+        let totalHeight = rows.reduce(CGFloat(0)) { $0 + $1.height }
+            + CGFloat(max(0, rows.count - 1)) * verticalSpacing
+        let usedWidth = rows.map(\.width).max() ?? 0
+        return CGSize(width: min(maxWidth, usedWidth), height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = computeRows(maxWidth: bounds.width, subviews: subviews)
+        var y = bounds.minY
+        for row in rows {
+            var x = bounds.minX + max(0, (bounds.width - row.width) * 0.5)
+            for item in row.items {
+                subviews[item.index].place(
+                    at: CGPoint(x: x + item.size.width * 0.5, y: y + row.height * 0.5),
+                    anchor: .center,
+                    proposal: ProposedViewSize(item.size)
+                )
+                x += item.size.width + horizontalSpacing
+            }
+            y += row.height + verticalSpacing
         }
-        .environment(\.colorScheme, .dark)
+    }
+
+    private struct Row {
+        var items: [(index: Int, size: CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func computeRows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
+        for idx in subviews.indices {
+            let size = subviews[idx].sizeThatFits(.unspecified)
+            let needed = current.items.isEmpty ? size.width : current.width + horizontalSpacing + size.width
+            if !current.items.isEmpty && needed > maxWidth {
+                rows.append(current)
+                current = Row(items: [(idx, size)], width: size.width, height: size.height)
+            } else {
+                current.items.append((idx, size))
+                current.width = needed
+                current.height = max(current.height, size.height)
+            }
+        }
+        if !current.items.isEmpty {
+            rows.append(current)
+        }
+        return rows
     }
 }
 
-// MARK: - Shortcut Card
+// MARK: - Translucent WallsFlow Shortcut Card
 
 private struct WallsFlowShortcutCard: View {
     let favorite: HomeFavorite
-    let glassPalette: WallsFlowGlassPalette
-    let cardWidth: CGFloat
-    let cardHeight: CGFloat
+    let cardSize: CGFloat
     let iconSize: CGFloat
     let refreshToken: Int
     let onOpen: () -> Void
@@ -682,35 +908,33 @@ private struct WallsFlowShortcutCard: View {
 
     var body: some View {
         Button(action: onOpen) {
-            VStack(spacing: 7) {
+            VStack(spacing: 6) {
                 HomeFavoriteTile(
                     isPrivate: false,
                     favorite: favorite,
                     showsTitle: false,
                     iconSize: iconSize,
-                    cornerRadius: 12,
+                    cornerRadius: 8,
                     titleColor: .white,
                     fillsWidth: false,
                     iconRefreshToken: refreshToken
                 )
-                .frame(width: iconSize + 4, height: iconSize + 4)
+                .frame(width: iconSize + 2, height: iconSize + 2)
 
                 Text(favorite.displayTitle)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
             }
             .padding(.horizontal, 5)
-            .frame(width: cardWidth, height: cardHeight)
+            .frame(width: cardSize, height: cardSize)
             .background {
-                let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+                let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
                 ZStack {
                     shape.fill(.ultraThinMaterial)
-                    shape.fill(glassPalette.tintColor.opacity(max(0.08, glassPalette.surfaceTintOpacity - 0.04)))
-                    shape.fill(Color.black.opacity(0.16))
-                    shape.strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8)
+                    shape.fill(Color.black.opacity(0.32))
+                    shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
                 }
                 .environment(\.colorScheme, .dark)
             }
@@ -732,8 +956,8 @@ private struct WallsFlowHoverCardStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.94 : (isHovered ? 1.04 : 1.0))
-            .shadow(color: .black.opacity(isHovered ? 0.30 : 0.16), radius: isHovered ? 14 : 8, y: isHovered ? 6 : 3)
+            .scaleEffect(configuration.isPressed ? 0.94 : (isHovered ? 1.05 : 1.0))
+            .shadow(color: .black.opacity(isHovered ? 0.36 : 0.18), radius: isHovered ? 14 : 8, y: isHovered ? 6 : 3)
             .animation(.easeOut(duration: 0.16), value: isHovered)
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
             .onHover { isHovered = $0 }

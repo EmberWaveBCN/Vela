@@ -188,6 +188,7 @@ extension BrowserShellView {
                                         isPrivate: tab.privacyMode == .private,
                                         onNavigate: { url in navigate(to: url, in: tab) },
                                         onChromeSwipe: homeChromeSwipeHandler,
+                                        onOpenBookmarks: { showBookmarks = true },
                                         onOpenAppearanceSettings: { openSettings(.appearance) }
                                     )
                                 } else {

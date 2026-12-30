@@ -996,19 +996,14 @@ private struct WallsFlowShortcutCard: View {
     let onRefreshIcon: () -> Void
     let onRemove: () -> Void
 
-    private var favoriteHost: String {
-        URL(string: favorite.url)?.host ?? favorite.url
-    }
-
     var body: some View {
         Button(action: onOpen) {
             VStack(spacing: 6) {
                 // Integrated borderless site icon sitting cleanly on the
                 // single unified translucent glass tile (no outer double ring).
                 SiteIconView(
-                    host: favoriteHost,
+                    host: favorite.displayHost,
                     size: iconSize,
-                    faviconUrl: favorite.faviconUrl,
                     allowsThirdPartyLookup: true,
                     cornerRadius: 8,
                     allowsPageDiscovery: true,

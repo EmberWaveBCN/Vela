@@ -237,6 +237,27 @@ struct AppearanceSettingsView: View {
 
                 // MARK: 4. 主页与图标
                 Section {
+                    #if targetEnvironment(macCatalyst)
+                    Toggle(isOn: Binding(
+                        get: { WallsFlowStore.shared.preferences.useWallsFlowHome },
+                        set: { WallsFlowStore.shared.preferences.useWallsFlowHome = $0 }
+                    )) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "sparkles.tv")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(palette.accent)
+                                .frame(width: 24)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("WallsFlow 动态主页")
+                                    .foregroundStyle(palette.primaryText)
+                                Text("开启沉浸式动态壁纸、居中时钟与专注组件；关闭后使用经典极简主页")
+                                    .font(.caption)
+                                    .foregroundStyle(Color(uiColor: .secondaryLabel))
+                            }
+                        }
+                    }
+                    #endif
+
                     NavigationLink {
                         CustomHomeSettingsView()
                     } label: {

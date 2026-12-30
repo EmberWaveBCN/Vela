@@ -915,6 +915,10 @@ extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
         // breakpoints instead of its tablet ones. Added after the forced-zoom
         // rewrite so it runs last at each injection time; it keeps
         // `user-scalable=yes`, so the two features agree.
+        //
+        // On Mac Catalyst (Optimize for Mac), the window is already a native
+        // desktop viewport at 1:1 scale, so rewriting viewport meta is skipped.
+        #if !targetEnvironment(macCatalyst)
         if pageIdentity.contentMode == .desktop,
            settings.preferences.desktopViewportEnabled ?? false {
             // Document end, once the site's own viewport declaration has been
@@ -922,6 +926,7 @@ extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
             // meta a site adds later.
             controller.addUserScript(Self.desktopViewportUserScript)
         }
+        #endif
         // Main frame only: the toolbar reacts to the page scrolling, and a
         // frame scrolling inside the page is not the page scrolling. The
         // report also crosses the bridge, so a frame's report was both wrong

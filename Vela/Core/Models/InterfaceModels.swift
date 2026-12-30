@@ -70,10 +70,16 @@ public enum BrowserCommand: String, CaseIterable, Sendable {
     case focusAddressBar
     case reload
     case back
+    case forward
+    case home
     case findInPage
     case togglePrivate
     case nextTab
     case previousTab
+    case toggleSidebar
+    case zoomIn
+    case zoomOut
+    case zoomReset
     case bookmarks
     case history
     case downloads

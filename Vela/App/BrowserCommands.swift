@@ -50,6 +50,16 @@ struct BrowserCommands: Commands {
             }
             .keyboardShortcut("[", modifiers: .command)
 
+            Button("前进") {
+                center.perform(.forward)
+            }
+            .keyboardShortcut("]", modifiers: .command)
+
+            Button("主页") {
+                center.perform(.home)
+            }
+            .keyboardShortcut("h", modifiers: [.command, .shift])
+
             Button("查找网页") {
                 center.perform(.findInPage)
             }
@@ -57,6 +67,30 @@ struct BrowserCommands: Commands {
         }
 
         CommandMenu("浏览器") {
+            Button("显示或隐藏侧边栏") {
+                center.perform(.toggleSidebar)
+            }
+            .keyboardShortcut("s", modifiers: [.command, .control])
+
+            Divider()
+
+            Button("放大网页") {
+                center.perform(.zoomIn)
+            }
+            .keyboardShortcut("=", modifiers: .command)
+
+            Button("缩小网页") {
+                center.perform(.zoomOut)
+            }
+            .keyboardShortcut("-", modifiers: .command)
+
+            Button("实际大小") {
+                center.perform(.zoomReset)
+            }
+            .keyboardShortcut("0", modifiers: .command)
+
+            Divider()
+
             Button("上一个标签页") {
                 center.perform(.previousTab)
             }

@@ -71,11 +71,15 @@ extension BrowserShellView {
     /// made the whole page follow the keyboard. The keyboard is only an overlay
     /// on the list.
     var searchPageTopGap: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        return 44
+        #else
         // The overlay inherits the shell's origin, which SwiftUI usually places
         // at the bottom of the status bar. Only the part of the status bar the
         // shell does not already clear needs adding, so the field sits 8 pt
         // below the clock in either arrangement.
         max(0, safeTop - shellOriginY) + 8
+        #endif
     }
 
     /// The search page's list budget, separate from the phone card's.
@@ -160,6 +164,30 @@ extension BrowserShellView {
                                     }
                                 )
                             } else {
+                                #if targetEnvironment(macCatalyst)
+                                if WallsFlowStore.shared.preferences.useWallsFlowHome {
+                                    WallsFlowHomeView(
+                                        settings: env.settings,
+                                        favoritesService: tab.privacyMode == .private
+                                            ? env.services.privateHomeFavorites : env.homeFavorites,
+                                        tabManager: tabManager,
+                                        isPrivate: tab.privacyMode == .private,
+                                        onNavigate: { url in navigate(to: url, in: tab) },
+                                        onOpenAppearanceSettings: { openSettings(.appearance) }
+                                    )
+                                } else {
+                                    NewTabHomeView(
+                                        settings: env.settings,
+                                        favoritesService: tab.privacyMode == .private
+                                            ? env.services.privateHomeFavorites : env.homeFavorites,
+                                        tabManager: tabManager,
+                                        isPrivate: tab.privacyMode == .private,
+                                        onNavigate: { url in navigate(to: url, in: tab) },
+                                        onChromeSwipe: nil,
+                                        hints: env.hints
+                                    )
+                                }
+                                #else
                                 NewTabHomeView(
                                     settings: env.settings,
                                     favoritesService: tab.privacyMode == .private
@@ -177,16 +205,19 @@ extension BrowserShellView {
                                     },
                                     hints: env.hints
                                 )
+                                #endif
                             }
                         }
                     )
                     .id("home-\(tab.id)-\(env.settings.customHome.mode.rawValue)")
+                    #if !targetEnvironment(macCatalyst)
                     .safeAreaInset(edge: .top) { padTopClearance }
                     .safeAreaInset(edge: .bottom) {
                         // The command bar floats over the surface's tail; the
                         // spacer keeps the last tiles scrollable above it.
                         Color.clear.frame(height: bottomChromeClearance)
                     }
+                    #endif
                     .transition(surfaceTransition)
                 case .error:
                     // A failed navigation shows the error surface *instead of*
@@ -205,10 +236,12 @@ extension BrowserShellView {
                             )
                         )
                         .id("error-\(tab.id)-\(tab.navigationSerial)")
+                        #if !targetEnvironment(macCatalyst)
                         .safeAreaInset(edge: .top) { padTopClearance }
                         .safeAreaInset(edge: .bottom) {
                             Color.clear.frame(height: bottomChromeClearance)
                         }
+                        #endif
                         .transition(surfaceTransition)
                     }
                 case .page, .novel:
@@ -222,6 +255,33 @@ extension BrowserShellView {
                     // entering or leaving the overview never moves, resizes, or
                     // reflows the page.
                     if let webView = tabManager.webView(for: tab.id) {
+                        #if targetEnvironment(macCatalyst)
+                        WebViewHost(
+                            webView: webView,
+                            topContentOffset: 0,
+                            protectsStatusBar: false,
+                            statusBarStrip: 0,
+                            pageColor: Color(cssColor: tab.pageBackground) ?? palette.surface,
+                            allowsGestureZoom: false,
+                            onScroll: { _ in },
+                            onProgress: { progress in
+                                env.tabManager.updateProgress(progress, id: tab.id)
+                            },
+                            onPullToRefresh: nil
+                        )
+                        .id("web-\(tab.id)")
+                        .background {
+                            GeometryReader { geo in
+                                let frame = geo.frame(in: .global)
+                                Color.clear
+                                    .onAppear { recordOverviewViewportFrame(frame) }
+                                    .onChange(of: frame) { _, newFrame in
+                                        recordOverviewViewportFrame(newFrame)
+                                    }
+                            }
+                        }
+                        .transition(.opacity)
+                        #else
                         // 全局顶部保护 decides how the status bar strip is kept.
                         // Off, the page scrolls under the clock with an inset
                         // holding its first line clear — Safari's arrangement. On,
@@ -298,6 +358,7 @@ extension BrowserShellView {
                             }
                         }
                         .transition(.opacity)
+                        #endif
                     } else {
                         // A cold tab with no web view at all. Materialising happens
                         // in `onAppear` rather than here: creating a web view during

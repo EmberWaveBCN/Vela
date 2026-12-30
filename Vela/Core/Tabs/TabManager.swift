@@ -532,9 +532,14 @@ public final class TabManager {
 
         webView.navigationDelegate = configurationProvider.navigationDelegate
         webView.uiDelegate = configurationProvider.uiDelegate
+        #if targetEnvironment(macCatalyst)
+        // Native two-finger trackpad swipe back/forward on macOS.
+        webView.allowsBackForwardNavigationGestures = true
+        #else
         // Vela owns edge-swipe-back globally across web history, home, and
         // overlays with a unified elastic bezel and predictive-back animation.
         webView.allowsBackForwardNavigationGestures = false
+        #endif
         webView.allowsLinkPreview = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.overrideUserInterfaceStyle = appearanceStyle
@@ -935,9 +940,14 @@ public final class TabManager {
         webView.navigationDelegate = configurationProvider.navigationDelegate
         webView.uiDelegate = configurationProvider.uiDelegate
 
+        #if targetEnvironment(macCatalyst)
+        // Native two-finger trackpad swipe back/forward on macOS.
+        webView.allowsBackForwardNavigationGestures = true
+        #else
         // Vela owns edge-swipe-back globally across web history, home, and
         // overlays with a unified elastic bezel and predictive-back animation.
         webView.allowsBackForwardNavigationGestures = false
+        #endif
         webView.allowsLinkPreview = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         // A tab opened after an appearance switch starts in the style the app
@@ -1364,6 +1374,64 @@ public final class TabManager {
         recentlyClosed.removeAll { $0.privacyMode == .private }
         try? sessionRepository?.clearRecentlyClosed(privacyMode: .private)
         persistSession()
+    }
+
+    // MARK: - Desktop Page Zoom & Tab Convenience
+
+    private static let desktopZoomStops: [CGFloat] = [
+        0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0
+    ]
+
+    public func pageZoomPercentage(for tabId: String) -> Int {
+        guard let webView = webViews[tabId] else { return 100 }
+        return Int((webView.pageZoom * 100).rounded())
+    }
+
+    @discardableResult
+    public func zoomIn(tabId: String) -> Int {
+        guard let webView = webViews[tabId] else { return 100 }
+        let current = webView.pageZoom
+        let next = Self.desktopZoomStops.first(where: { $0 > current + 0.01 }) ?? Self.desktopZoomStops.last!
+        webView.pageZoom = next
+        return Int((next * 100).rounded())
+    }
+
+    @discardableResult
+    public func zoomOut(tabId: String) -> Int {
+        guard let webView = webViews[tabId] else { return 100 }
+        let current = webView.pageZoom
+        let next = Self.desktopZoomStops.last(where: { $0 < current - 0.01 }) ?? Self.desktopZoomStops.first!
+        webView.pageZoom = next
+        return Int((next * 100).rounded())
+    }
+
+    @discardableResult
+    public func resetZoom(tabId: String) -> Int {
+        guard let webView = webViews[tabId] else { return 100 }
+        webView.pageZoom = 1.0
+        return 100
+    }
+
+    public func closeOtherTabs(except tabId: String) {
+        guard let keep = tab(id: tabId) else { return }
+        let mode = keep.privacyMode
+        let victims = tabs.filter { $0.privacyMode == mode && $0.id != tabId && !$0.pinned }
+        for victim in victims {
+            closeTab(id: victim.id)
+        }
+        activateTab(id: tabId)
+    }
+
+    @discardableResult
+    public func duplicateTab(id: String) -> BrowserTabState? {
+        guard let source = tab(id: id) else { return nil }
+        if source.isHome || source.url.isEmpty {
+            return createTab(privacyMode: source.privacyMode, openSource: .user)
+        }
+        guard let url = URL(string: source.url) else {
+            return createTab(privacyMode: source.privacyMode, openSource: .user)
+        }
+        return openTab(url: url, privacyMode: source.privacyMode, openerTabId: source.id, openSource: .user)
     }
 }
 

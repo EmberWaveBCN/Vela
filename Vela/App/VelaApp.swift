@@ -82,6 +82,9 @@ private struct BrowserWindowRoot: View {
 
     var body: some View {
         windowSurface
+            #if targetEnvironment(macCatalyst)
+            .background(MacWindowConfigurator())
+            #endif
             .background(Color.clear.id(systemAppearanceRevision))
             .onOpenURL { url in
                 handleInboundUrl(url)
@@ -231,6 +234,9 @@ private struct BrowserWindowRoot: View {
     /// failure lands on an unrelated modifier at the far end.
     private var windowSurface: some View {
         Group {
+            #if targetEnvironment(macCatalyst)
+            BrowserShellView(environment: environment)
+            #else
             if welcomeCompleted {
                 BrowserShellView(environment: environment)
             } else if showsFirstLaunchTour {
@@ -250,6 +256,7 @@ private struct BrowserWindowRoot: View {
                     }
                 }
             }
+            #endif
         }
             .environment(environment)
             .environment(\.locale, environment.settings.resolvedLocale)
@@ -363,3 +370,36 @@ private final class PrivateCleanupBackgroundLease {
         UIApplication.shared.endBackgroundTask(retired)
     }
 }
+
+#if targetEnvironment(macCatalyst)
+/// Configures the macOS Catalyst window titlebar so macOS does not overlay a
+/// redundant "Vela" title bar on top of the browser chrome, and enforces a
+/// comfortable minimum desktop browser size.
+private struct MacWindowConfigurator: UIViewRepresentable {
+    func makeUIView(context: Context) -> MacWindowConfiguratorView {
+        MacWindowConfiguratorView()
+    }
+
+    func updateUIView(_ uiView: MacWindowConfiguratorView, context: Context) {
+        uiView.configureWindowIfPossible()
+    }
+
+    final class MacWindowConfiguratorView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            configureWindowIfPossible()
+        }
+
+        func configureWindowIfPossible() {
+            guard let windowScene = window?.windowScene else { return }
+            if let titlebar = windowScene.titlebar {
+                titlebar.titleVisibility = .hidden
+                titlebar.toolbar = nil
+                titlebar.separatorStyle = .none
+                titlebar.autoHidesToolbarInFullScreen = true
+            }
+            windowScene.sizeRestrictions?.minimumSize = CGSize(width: 820, height: 560)
+        }
+    }
+}
+#endif

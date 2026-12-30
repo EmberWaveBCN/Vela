@@ -378,6 +378,14 @@ extension BrowserShellView {
             reloadActiveTab()
         case .back:
             goBack()
+        case .forward:
+            env.webCoordinator.goForward()
+        case .home:
+            if let tab = activeTab {
+                goHome(tab)
+            } else {
+                openHomeTab()
+            }
         case .findInPage:
             if canActOnPage { showFindBar = true }
         case .togglePrivate:
@@ -386,6 +394,20 @@ extension BrowserShellView {
             tabManager.switchTab(by: 1)
         case .previousTab:
             tabManager.switchTab(by: -1)
+        case .toggleSidebar:
+            togglePadSidebar()
+        case .zoomIn:
+            if let tab = activeTab, !tab.isHome {
+                _ = tabManager.zoomIn(tabId: tab.id)
+            }
+        case .zoomOut:
+            if let tab = activeTab, !tab.isHome {
+                _ = tabManager.zoomOut(tabId: tab.id)
+            }
+        case .zoomReset:
+            if let tab = activeTab, !tab.isHome {
+                _ = tabManager.resetZoom(tabId: tab.id)
+            }
         case .bookmarks:
             showBookmarks = true
         case .history:

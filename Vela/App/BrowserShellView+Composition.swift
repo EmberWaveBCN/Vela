@@ -66,11 +66,15 @@ extension BrowserShellView {
         ZStack {
             shellBackdrop
 
+            #if targetEnvironment(macCatalyst)
+            macRoot
+            #else
             if usesPadLayout {
                 padRoot
             } else {
                 contentSurface
             }
+            #endif
         }
         .background { safeAreaReader }
         // The shell is laid out inside the safe area, so `safeTop` and
@@ -85,6 +89,7 @@ extension BrowserShellView {
                 applyWindowMetrics(metrics)
             }
         }
+        #if !targetEnvironment(macCatalyst)
         .background {
             EdgeSwipeBackBridge(
                 isEnabled: edgeSwipeBackEnabled,
@@ -94,6 +99,7 @@ extension BrowserShellView {
                 onCancelled: { handleSwipeBackCancelled() }
             )
         }
+        #endif
     }
 
     /// Global elastic Liquid Glass edge-swipe indicator. Mounted above every

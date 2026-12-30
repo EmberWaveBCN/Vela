@@ -147,6 +147,7 @@ extension BrowserShellView {
             .browserAmbientSheet()
             .presentationSizing(.page)
         }
+        #if !targetEnvironment(macCatalyst)
         // The menu is a sheet, and 添加书签/书签/etc. are second sheets. The
         // destination waits for this dismissal to finish rather than asking
         // UIKit to dismiss and present in the same update.
@@ -187,6 +188,7 @@ extension BrowserShellView {
             .environment(\.locale, activeLocale)
             .environment(\.layoutDirection, activeDirection)
         }
+        #endif
         .sheet(isPresented: shell.binding(forKind: .addBookmarkChoice)) {
             AddBookmarkChoiceSheet(
                 url: activeTab?.url ?? "",

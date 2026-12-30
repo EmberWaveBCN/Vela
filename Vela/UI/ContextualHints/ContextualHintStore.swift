@@ -46,7 +46,15 @@ public final class ContextualHintStore {
     }
 
     public func shouldShow(_ hint: ContextualHintKind) -> Bool {
-        !seenHints.contains(hint) && !sessionSuppressed.contains(hint)
+        #if targetEnvironment(macCatalyst)
+        switch hint {
+        case .toolbarGestures, .edgeSwipeBack, .tabDeckGestures, .homeFavoritesDrag, .menuCustomize:
+            return false
+        case .searchEngineSwitch:
+            break
+        }
+        #endif
+        return !seenHints.contains(hint) && !sessionSuppressed.contains(hint)
     }
 
     public func isSeen(_ hint: ContextualHintKind) -> Bool {

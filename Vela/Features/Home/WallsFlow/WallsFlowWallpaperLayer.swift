@@ -4,8 +4,7 @@
 //
 //  Full-bleed live wallpaper engine for the WallsFlow new-tab page across
 //  iPhone, iPad, and macOS:
-//  - 7 built-in GPU-accelerated animated scenes (Black Hole, Aurora, Tide,
-//    Ember, Starfield, Misty Forest, Sakura)
+//  - Built-in GPU-accelerated "晨雾山林" (Misty Forest) animated scene
 //  - Seamless looping local video wallpaper via AVQueuePlayer + AVPlayerLooper
 //  - Local high-resolution image wallpaper
 //  - Configurable blur, dimming scrim, pause toggle, and battery/XCTest auto-pause
@@ -60,9 +59,9 @@ struct WallsFlowWallpaperLayer: View {
     @ViewBuilder
     private var wallpaperContent: some View {
         if isPrivate {
-            WallsFlowBuiltInSceneView(scene: .starfield, isPaused: effectivePaused)
-                .saturation(0.50)
-                .brightness(-0.20)
+            WallsFlowMistyForestSceneView(isPaused: effectivePaused)
+                .saturation(0.42)
+                .brightness(-0.22)
         } else {
             switch wallpaper {
             case .customVideo:
@@ -70,7 +69,7 @@ struct WallsFlowWallpaperLayer: View {
                     LoopingVideoWallpaperView(url: url, isPaused: effectivePaused)
                         .id("video-\(mediaRevision)-\(url.lastPathComponent)")
                 } else {
-                    WallsFlowBuiltInSceneView(scene: .blackHole, isPaused: effectivePaused)
+                    WallsFlowMistyForestSceneView(isPaused: effectivePaused)
                 }
             case .customImage:
                 if let url = customImageURL, let image = UIImage(contentsOfFile: url.path) {
@@ -79,10 +78,10 @@ struct WallsFlowWallpaperLayer: View {
                         .scaledToFill()
                         .id("image-\(mediaRevision)-\(url.lastPathComponent)")
                 } else {
-                    WallsFlowBuiltInSceneView(scene: .blackHole, isPaused: effectivePaused)
+                    WallsFlowMistyForestSceneView(isPaused: effectivePaused)
                 }
-            default:
-                WallsFlowBuiltInSceneView(scene: wallpaper, isPaused: effectivePaused)
+            case .mistyForest:
+                WallsFlowMistyForestSceneView(isPaused: effectivePaused)
             }
         }
     }
@@ -174,410 +173,106 @@ private struct LoopingVideoWallpaperView: UIViewRepresentable {
     }
 }
 
-// MARK: - 7 Built-in Real-Time Animated Live Wallpapers
+// MARK: - Built-in "晨雾山林" Live Wallpaper
 
-private struct WallsFlowBuiltInSceneView: View {
-    let scene: WallsFlowWallpaperKind
+private struct WallsFlowMistyForestSceneView: View {
     let isPaused: Bool
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: isPaused)) { context in
             let t = isPaused ? 12.0 : context.date.timeIntervalSinceReferenceDate
             Canvas(opaque: true, colorMode: .linear, rendersAsynchronously: true) { ctx, size in
-                switch scene {
-                case .blackHole:
-                    drawBlackHole(ctx: &ctx, size: size, t: t)
-                case .aurora:
-                    drawAurora(ctx: &ctx, size: size, t: t)
-                case .tide:
-                    drawTide(ctx: &ctx, size: size, t: t)
-                case .ember:
-                    drawEmber(ctx: &ctx, size: size, t: t)
-                case .starfield:
-                    drawStarfield(ctx: &ctx, size: size, t: t)
-                case .mistyForest:
-                    drawMistyForest(ctx: &ctx, size: size, t: t)
-                case .sakura:
-                    drawSakura(ctx: &ctx, size: size, t: t)
-                case .customVideo, .customImage:
-                    drawBlackHole(ctx: &ctx, size: size, t: t)
-                }
+                drawMistyForest(ctx: &ctx, size: size, t: t)
             }
-        }
-    }
-
-    /// Relativistic event horizon & luminous swirling accretion disk.
-    private func drawBlackHole(ctx: inout GraphicsContext, size: CGSize, t: Double) {
-        let rect = CGRect(origin: .zero, size: size)
-        ctx.fill(
-            Path(rect),
-            with: .linearGradient(
-                Gradient(colors: [
-                    Color(red: 0.015, green: 0.02, blue: 0.04),
-                    Color(red: 0.03, green: 0.05, blue: 0.09),
-                    Color(red: 0.02, green: 0.02, blue: 0.035)
-                ]),
-                startPoint: .zero,
-                endPoint: CGPoint(x: size.width, y: size.height)
-            )
-        )
-
-        // Deep space starfield
-        for i in 0..<110 {
-            let sx = pseudoRandom(i * 19 + 5) * size.width
-            let sy = pseudoRandom(i * 31 + 11) * size.height
-            let r = 0.6 + pseudoRandom(i * 13 + 2) * 1.4
-            let alpha = 0.22 + 0.55 * (0.5 + 0.5 * sin(t * (0.6 + pseudoRandom(i) * 1.3) + Double(i)))
-            ctx.fill(Path(ellipseIn: CGRect(x: sx, y: sy, width: r * 2, height: r * 2)), with: .color(.white.opacity(alpha)))
-        }
-
-        let isPortrait = size.height > size.width
-        let center = CGPoint(
-            x: size.width * (isPortrait ? 0.54 : 0.66),
-            y: size.height * (isPortrait ? 0.44 : 0.46)
-        )
-        let radius = min(size.width, size.height) * (isPortrait ? 0.23 : 0.21)
-
-        // Outer relativistic lensing halo (upper & lower photon arch)
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 32))
-            let archOuter = radius * 2.15
-            layer.stroke(
-                Path(ellipseIn: CGRect(x: center.x - archOuter, y: center.y - archOuter * 0.92, width: archOuter * 2, height: archOuter * 1.84)),
-                with: .linearGradient(
-                    Gradient(colors: [
-                        Color(red: 0.68, green: 0.88, blue: 1.0).opacity(0.45),
-                        Color(red: 0.34, green: 0.58, blue: 0.78).opacity(0.32),
-                        Color(red: 0.82, green: 0.46, blue: 0.30).opacity(0.34)
-                    ]),
-                    startPoint: CGPoint(x: center.x - archOuter, y: center.y - archOuter),
-                    endPoint: CGPoint(x: center.x + archOuter, y: center.y + archOuter)
-                ),
-                lineWidth: radius * 0.48
-            )
-        }
-
-        // Swirled glowing accretion disk streams (horizontal plane)
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 18))
-            for ring in 0..<5 {
-                let f = Double(ring)
-                let w = size.width * (0.95 + f * 0.08)
-                let h = radius * (0.42 + f * 0.14)
-                let wobble = sin(t * (0.28 + f * 0.06) + f * 1.3) * 6.0
-                let ellipse = CGRect(x: center.x - w * 0.62, y: center.y - h * 0.45 + wobble, width: w, height: h)
-                let col = ring < 2
-                    ? Color(red: 0.80, green: 0.92, blue: 1.0).opacity(0.28 - f * 0.04)
-                    : Color(red: 0.78, green: 0.46, blue: 0.34).opacity(0.22 - (f - 2) * 0.04)
-                layer.stroke(Path(ellipseIn: ellipse), with: .color(col), lineWidth: 16 - f * 2)
-            }
-        }
-
-        // Crisp concentric orbital plasma filaments
-        for i in 0..<14 {
-            let frac = Double(i) / 14.0
-            let r = radius * (1.06 + frac * 1.25)
-            let phase = t * (0.22 - frac * 0.09) + frac * 4.2
-            var arc = Path()
-            let segments = 48
-            for s in 0...segments {
-                let ang = (Double(s) / Double(segments)) * .pi * 2 + phase
-                let x = center.x + cos(ang) * r * (1.0 + 0.12 * sin(ang * 2))
-                let y = center.y + sin(ang) * r * 0.94
-                if s == 0 {
-                    arc.move(to: CGPoint(x: x, y: y))
-                } else {
-                    arc.addLine(to: CGPoint(x: x, y: y))
-                }
-            }
-            let opacity = max(0.05, 0.34 * (1.0 - frac))
-            ctx.stroke(
-                arc,
-                with: .color(Color(red: 0.76 + frac * 0.14, green: 0.88 - frac * 0.18, blue: 0.98 - frac * 0.28).opacity(opacity)),
-                lineWidth: 1.3
-            )
-        }
-
-        // Photon ring + event horizon core
-        let coreRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 10))
-            layer.stroke(
-                Path(ellipseIn: coreRect.insetBy(dx: -3, dy: -3)),
-                with: .color(Color(red: 0.86, green: 0.96, blue: 1.0).opacity(0.85)),
-                lineWidth: 5
-            )
-        }
-        ctx.fill(
-            Path(ellipseIn: coreRect),
-            with: .radialGradient(
-                Gradient(colors: [
-                    Color.black,
-                    Color(red: 0.01, green: 0.02, blue: 0.04),
-                    Color(red: 0.03, green: 0.08, blue: 0.14)
-                ]),
-                center: center,
-                startRadius: radius * 0.65,
-                endRadius: radius
-            )
-        )
-
-        // Foreground bright dust plane crossing in front of the black hole
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 14))
-            var beam = Path()
-            let beamY = center.y + radius * 0.28
-            beam.move(to: CGPoint(x: -40, y: beamY + 18))
-            beam.addQuadCurve(
-                to: CGPoint(x: size.width + 40, y: beamY - 8),
-                control: CGPoint(x: center.x, y: beamY + 42 + sin(t * 0.25) * 6)
-            )
-            layer.stroke(
-                beam,
-                with: .linearGradient(
-                    Gradient(colors: [
-                        Color(red: 0.56, green: 0.72, blue: 0.88).opacity(0.08),
-                        Color(red: 0.86, green: 0.94, blue: 1.0).opacity(0.45),
-                        Color(red: 0.82, green: 0.52, blue: 0.36).opacity(0.42),
-                        Color(red: 0.45, green: 0.26, blue: 0.20).opacity(0.10)
-                    ]),
-                    startPoint: CGPoint(x: 0, y: beamY),
-                    endPoint: CGPoint(x: size.width, y: beamY)
-                ),
-                lineWidth: radius * 0.34
-            )
-        }
-    }
-
-    private func drawAurora(ctx: inout GraphicsContext, size: CGSize, t: Double) {
-        let rect = CGRect(origin: .zero, size: size)
-        ctx.fill(
-            Path(rect),
-            with: .linearGradient(
-                Gradient(colors: [
-                    Color(red: 0.02, green: 0.05, blue: 0.12),
-                    Color(red: 0.04, green: 0.10, blue: 0.20),
-                    Color(red: 0.03, green: 0.06, blue: 0.14)
-                ]),
-                startPoint: CGPoint(x: 0, y: 0),
-                endPoint: CGPoint(x: size.width, y: size.height)
-            )
-        )
-
-        for i in 0..<70 {
-            let sx = pseudoRandom(i * 13 + 3) * size.width
-            let sy = pseudoRandom(i * 29 + 7) * size.height * 0.72
-            let twinkle = 0.25 + 0.45 * (0.5 + 0.5 * sin(t * (0.8 + pseudoRandom(i) * 1.4) + Double(i)))
-            let r = 0.7 + pseudoRandom(i * 7) * 1.3
-            ctx.fill(Path(ellipseIn: CGRect(x: sx, y: sy, width: r * 2, height: r * 2)), with: .color(.white.opacity(twinkle)))
-        }
-
-        let ribbons: [(Color, Double, Double, Double)] = [
-            (Color(red: 0.08, green: 0.88, blue: 0.68), 0.34, 0.22, 0.0),
-            (Color(red: 0.12, green: 0.62, blue: 0.94), 0.44, 0.18, 1.8),
-            (Color(red: 0.52, green: 0.28, blue: 0.90), 0.30, 0.20, 3.4)
-        ]
-
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 48))
-            for (color, baseY, speed, phase) in ribbons {
-                var path = Path()
-                let steps = 16
-                let y0 = size.height * baseY
-                path.move(to: CGPoint(x: -40, y: y0))
-                for step in 0...steps {
-                    let progress = Double(step) / Double(steps)
-                    let x = -40 + (size.width + 80) * progress
-                    let wave = sin(progress * 4.5 + t * speed + phase) * size.height * 0.09
-                        + cos(progress * 2.3 - t * speed * 0.7 + phase) * size.height * 0.05
-                    path.addLine(to: CGPoint(x: x, y: y0 + wave))
-                }
-                path.addLine(to: CGPoint(x: size.width + 40, y: y0 + size.height * 0.22))
-                path.addLine(to: CGPoint(x: -40, y: y0 + size.height * 0.22))
-                path.closeSubpath()
-                layer.fill(path, with: .color(color.opacity(0.36)))
-            }
-        }
-    }
-
-    private func drawTide(ctx: inout GraphicsContext, size: CGSize, t: Double) {
-        let rect = CGRect(origin: .zero, size: size)
-        ctx.fill(
-            Path(rect),
-            with: .linearGradient(
-                Gradient(colors: [
-                    Color(red: 0.02, green: 0.11, blue: 0.19),
-                    Color(red: 0.04, green: 0.24, blue: 0.36),
-                    Color(red: 0.03, green: 0.16, blue: 0.26)
-                ]),
-                startPoint: .zero,
-                endPoint: CGPoint(x: size.width * 0.8, y: size.height)
-            )
-        )
-
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 56))
-            for idx in 0..<4 {
-                let d = Double(idx)
-                let cx = size.width * (0.2 + 0.22 * d + 0.08 * sin(t * 0.18 + d * 1.4))
-                let cy = size.height * (0.35 + 0.12 * cos(t * 0.15 + d * 1.9))
-                let rx = size.width * (0.32 + 0.05 * sin(t * 0.12 + d))
-                let ry = size.height * 0.26
-                let col = idx.isMultiple(of: 2)
-                    ? Color(red: 0.10, green: 0.66, blue: 0.72).opacity(0.34)
-                    : Color(red: 0.16, green: 0.45, blue: 0.82).opacity(0.28)
-                layer.fill(Path(ellipseIn: CGRect(x: cx - rx / 2, y: cy - ry / 2, width: rx, height: ry)), with: .color(col))
-            }
-        }
-
-        for waveIdx in 0..<3 {
-            let d = Double(waveIdx)
-            var path = Path()
-            let baseY = size.height * (0.64 + d * 0.11)
-            path.move(to: CGPoint(x: 0, y: size.height))
-            for x in stride(from: 0.0, through: Double(size.width) + 24, by: 24) {
-                let nx = x / max(1, Double(size.width))
-                let y = baseY + sin(nx * 5.0 + t * (0.35 + d * 0.12) + d * 1.7) * (14 + d * 5)
-                path.addLine(to: CGPoint(x: x, y: y))
-            }
-            path.addLine(to: CGPoint(x: size.width, y: size.height))
-            path.closeSubpath()
-            ctx.fill(path, with: .color(Color(red: 0.14, green: 0.68, blue: 0.76).opacity(0.08 + d * 0.03)))
-        }
-    }
-
-    private func drawEmber(ctx: inout GraphicsContext, size: CGSize, t: Double) {
-        let rect = CGRect(origin: .zero, size: size)
-        ctx.fill(
-            Path(rect),
-            with: .linearGradient(
-                Gradient(colors: [
-                    Color(red: 0.10, green: 0.06, blue: 0.14),
-                    Color(red: 0.34, green: 0.14, blue: 0.22),
-                    Color(red: 0.76, green: 0.32, blue: 0.22),
-                    Color(red: 0.94, green: 0.58, blue: 0.28)
-                ]),
-                startPoint: CGPoint(x: size.width * 0.5, y: 0),
-                endPoint: CGPoint(x: size.width * 0.5, y: size.height)
-            )
-        )
-
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 64))
-            let sunX = size.width * (0.5 + 0.06 * sin(t * 0.12))
-            let sunY = size.height * (0.74 + 0.03 * cos(t * 0.16))
-            let sunR = min(size.width, size.height) * 0.42
-            layer.fill(
-                Path(ellipseIn: CGRect(x: sunX - sunR, y: sunY - sunR * 0.65, width: sunR * 2, height: sunR * 1.3)),
-                with: .color(Color(red: 1.0, green: 0.76, blue: 0.36).opacity(0.42))
-            )
-        }
-    }
-
-    private func drawStarfield(ctx: inout GraphicsContext, size: CGSize, t: Double) {
-        let rect = CGRect(origin: .zero, size: size)
-        ctx.fill(
-            Path(rect),
-            with: .linearGradient(
-                Gradient(colors: [
-                    Color(red: 0.02, green: 0.02, blue: 0.07),
-                    Color(red: 0.05, green: 0.06, blue: 0.16),
-                    Color(red: 0.09, green: 0.06, blue: 0.18)
-                ]),
-                startPoint: .zero,
-                endPoint: CGPoint(x: size.width, y: size.height)
-            )
-        )
-
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 72))
-            let c1 = CGPoint(x: size.width * (0.28 + 0.05 * sin(t * 0.08)), y: size.height * 0.38)
-            let c2 = CGPoint(x: size.width * (0.74 + 0.05 * cos(t * 0.07)), y: size.height * 0.62)
-            layer.fill(Path(ellipseIn: CGRect(x: c1.x - 260, y: c1.y - 180, width: 520, height: 360)), with: .color(Color(red: 0.26, green: 0.22, blue: 0.68).opacity(0.32)))
-            layer.fill(Path(ellipseIn: CGRect(x: c2.x - 280, y: c2.y - 190, width: 560, height: 380)), with: .color(Color(red: 0.12, green: 0.44, blue: 0.66).opacity(0.26)))
-        }
-
-        for i in 0..<150 {
-            let speed = 4.0 + pseudoRandom(i * 5 + 1) * 14.0
-            let rawX = pseudoRandom(i * 17 + 9) * size.width - t * speed
-            let x = rawX.truncatingRemainder(dividingBy: max(1, size.width))
-            let wrappedX = x < 0 ? x + size.width : x
-            let y = pseudoRandom(i * 31 + 11) * size.height
-            let radius = 0.6 + pseudoRandom(i * 11 + 3) * 1.5
-            let alpha = 0.28 + 0.62 * (0.5 + 0.5 * sin(t * (0.9 + pseudoRandom(i) * 1.6) + Double(i)))
-            ctx.fill(Path(ellipseIn: CGRect(x: wrappedX, y: y, width: radius * 2, height: radius * 2)), with: .color(.white.opacity(alpha)))
         }
     }
 
     private func drawMistyForest(ctx: inout GraphicsContext, size: CGSize, t: Double) {
         let rect = CGRect(origin: .zero, size: size)
+
+        // Dawn sky gradient over tranquil pine valleys
         ctx.fill(
             Path(rect),
             with: .linearGradient(
                 Gradient(colors: [
-                    Color(red: 0.08, green: 0.16, blue: 0.18),
-                    Color(red: 0.18, green: 0.32, blue: 0.33),
-                    Color(red: 0.42, green: 0.56, blue: 0.54)
+                    Color(red: 0.05, green: 0.12, blue: 0.15),
+                    Color(red: 0.12, green: 0.24, blue: 0.26),
+                    Color(red: 0.26, green: 0.42, blue: 0.41),
+                    Color(red: 0.48, green: 0.61, blue: 0.56)
                 ]),
-                startPoint: CGPoint(x: 0.5, y: 0),
-                endPoint: CGPoint(x: 0.5, y: size.height)
+                startPoint: CGPoint(x: size.width * 0.5, y: 0),
+                endPoint: CGPoint(x: size.width * 0.5, y: size.height * 0.85)
             )
         )
 
-        let ridges: [(Double, Double, Color)] = [
-            (0.58, 42, Color(red: 0.11, green: 0.22, blue: 0.23).opacity(0.65)),
-            (0.68, 34, Color(red: 0.07, green: 0.16, blue: 0.17).opacity(0.82)),
-            (0.79, 26, Color(red: 0.04, green: 0.10, blue: 0.11).opacity(0.95))
+        // Soft volumetric morning sun glow behind distant peaks
+        ctx.drawLayer { layer in
+            layer.addFilter(.blur(radius: 68))
+            let sunX = size.width * (0.64 + 0.03 * sin(t * 0.08))
+            let sunY = size.height * (0.34 + 0.015 * cos(t * 0.07))
+            let r = min(size.width, size.height) * 0.36
+            layer.fill(
+                Path(ellipseIn: CGRect(x: sunX - r, y: sunY - r * 0.72, width: r * 2, height: r * 1.44)),
+                with: .color(Color(red: 0.88, green: 0.94, blue: 0.86).opacity(0.24))
+            )
+        }
+
+        // Layered mountain silhouettes with subtle atmospheric haze between ridges
+        let ridges: [(yRatio: Double, amp: Double, freq: Double, phase: Double, color: Color)] = [
+            (0.50, 48, 5.2, 0.4, Color(red: 0.14, green: 0.27, blue: 0.28).opacity(0.58)),
+            (0.60, 42, 6.4, 2.1, Color(red: 0.10, green: 0.21, blue: 0.22).opacity(0.74)),
+            (0.70, 34, 7.8, 3.9, Color(red: 0.06, green: 0.15, blue: 0.16).opacity(0.88)),
+            (0.82, 24, 9.5, 5.3, Color(red: 0.03, green: 0.09, blue: 0.10).opacity(0.96))
         ]
+
         for (idx, ridge) in ridges.enumerated() {
             var path = Path()
-            let baseY = size.height * ridge.0
+            let baseY = size.height * ridge.yRatio
             path.move(to: CGPoint(x: 0, y: size.height))
-            for x in stride(from: 0.0, through: Double(size.width) + 20, by: 20) {
+            for x in stride(from: 0.0, through: Double(size.width) + 18, by: 18) {
                 let nx = x / max(1, Double(size.width))
-                let h = sin(nx * 6.5 + Double(idx) * 2.1) * ridge.1
-                    + cos(nx * 14.0 - Double(idx) * 1.4) * (ridge.1 * 0.38)
+                let h = sin(nx * ridge.freq + ridge.phase) * ridge.amp
+                    + cos(nx * ridge.freq * 2.1 - ridge.phase * 0.7) * (ridge.amp * 0.34)
+                    + sin(nx * ridge.freq * 4.3 + Double(idx)) * (ridge.amp * 0.10)
                 path.addLine(to: CGPoint(x: x, y: baseY + h))
             }
             path.addLine(to: CGPoint(x: size.width, y: size.height))
             path.closeSubpath()
-            ctx.fill(path, with: .color(ridge.2))
-        }
+            ctx.fill(path, with: .color(ridge.color))
 
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 46))
-            for idx in 0..<3 {
-                let d = Double(idx)
-                let drift = ((t * (12 + d * 6) + d * 320).truncatingRemainder(dividingBy: max(1, size.width + 420))) - 210
-                let y = size.height * (0.56 + d * 0.10)
-                layer.fill(
-                    Path(ellipseIn: CGRect(x: drift - 180, y: y - 48, width: 460, height: 96)),
-                    with: .color(Color.white.opacity(0.14))
-                )
+            // Drifting valley mist ribbon tucked between each mountain range
+            if idx < 3 {
+                ctx.drawLayer { layer in
+                    layer.addFilter(.blur(radius: 44))
+                    let d = Double(idx)
+                    let span = max(1, size.width + 520)
+                    let drift = ((t * (9.5 + d * 4.5) + d * 360).truncatingRemainder(dividingBy: span)) - 260
+                    let mistY = size.height * (ridge.yRatio + 0.05)
+                    layer.fill(
+                        Path(ellipseIn: CGRect(x: drift - 220, y: mistY - 46, width: 540, height: 92)),
+                        with: .color(Color(red: 0.86, green: 0.94, blue: 0.92).opacity(0.14 - d * 0.02))
+                    )
+                    let drift2 = (((t * (7.0 + d * 3.2) + d * 210 + span * 0.5).truncatingRemainder(dividingBy: span))) - 260
+                    layer.fill(
+                        Path(ellipseIn: CGRect(x: drift2 - 200, y: mistY - 38, width: 480, height: 78)),
+                        with: .color(Color(red: 0.80, green: 0.91, blue: 0.89).opacity(0.11 - d * 0.015))
+                    )
+                }
             }
         }
-    }
 
-    private func drawSakura(ctx: inout GraphicsContext, size: CGSize, t: Double) {
-        let rect = CGRect(origin: .zero, size: size)
-        ctx.fill(
-            Path(rect),
-            with: .linearGradient(
-                Gradient(colors: [
-                    Color(red: 0.15, green: 0.10, blue: 0.22),
-                    Color(red: 0.38, green: 0.20, blue: 0.36),
-                    Color(red: 0.72, green: 0.44, blue: 0.56)
-                ]),
-                startPoint: .zero,
-                endPoint: CGPoint(x: size.width, y: size.height)
+        // Subtle sunlit floating pollen / forest dust motes
+        for i in 0..<26 {
+            let speed = 3.5 + pseudoRandom(i * 11 + 3) * 5.5
+            let rawX = pseudoRandom(i * 17 + 7) * size.width + t * speed
+            let x = rawX.truncatingRemainder(dividingBy: max(1, size.width))
+            let y = pseudoRandom(i * 29 + 5) * size.height * 0.78 + sin(t * 0.6 + Double(i)) * 10
+            let r = 0.8 + pseudoRandom(i * 7 + 1) * 1.3
+            let alpha = 0.10 + 0.20 * (0.5 + 0.5 * sin(t * 0.9 + Double(i) * 1.7))
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: x, y: y, width: r * 2, height: r * 2)),
+                with: .color(Color(red: 0.92, green: 0.98, blue: 0.90).opacity(alpha))
             )
-        )
-
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 60))
-            let x = size.width * (0.68 + 0.08 * sin(t * 0.14))
-            let y = size.height * (0.34 + 0.05 * cos(t * 0.12))
-            layer.fill(Path(ellipseIn: CGRect(x: x - 260, y: y - 220, width: 520, height: 440)), with: .color(Color(red: 1.0, green: 0.74, blue: 0.84).opacity(0.30)))
         }
     }
 

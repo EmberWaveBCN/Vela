@@ -30,7 +30,53 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
         "http", "https", "about", "file", "blob", "data", "javascript", "ws", "wss"
     ]
 
-    /// Whether a URL names an installable user script.
+    /// Parses `Content-Disposition` to determine whether a server explicitly
+    /// requested an attachment download (even when WebKit can render the MIME
+    /// type inline, e.g. `video/mp4` or `image/png`) and extracts any filename.
+    nonisolated static func contentDispositionAttachment(
+        from response: URLResponse
+    ) -> (isAttachment: Bool, filename: String?) {
+        guard let http = response as? HTTPURLResponse,
+              let header = http.value(forHTTPHeaderField: "Content-Disposition") else {
+            return (false, nil)
+        }
+        return parseContentDispositionHeader(header)
+    }
+
+    nonisolated static func parseContentDispositionHeader(
+        _ rawHeader: String
+    ) -> (isAttachment: Bool, filename: String?) {
+        let trimmed = rawHeader.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowered = trimmed.lowercased()
+        guard lowered.hasPrefix("attachment") || lowered.contains("; attachment") || lowered.contains(";attachment") else {
+            return (false, nil)
+        }
+
+        // Prefer RFC 5987 `filename*=UTF-8''...` over plain `filename=...`.
+        let parts = trimmed.split(separator: ";").dropFirst()
+        var plainFilename: String?
+        for part in parts {
+            let segment = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lowerSeg = segment.lowercased()
+            if lowerSeg.hasPrefix("filename*=") {
+                let rawValue = String(segment.dropFirst("filename*=".count))
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+                if let range = rawValue.range(of: "''") {
+                    let encoded = String(rawValue[range.upperBound...])
+                    if let decoded = encoded.removingPercentEncoding, !decoded.isEmpty {
+                        return (true, decoded)
+                    }
+                }
+            } else if lowerSeg.hasPrefix("filename=") {
+                let rawValue = String(segment.dropFirst("filename=".count))
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+                if !rawValue.isEmpty {
+                    plainFilename = rawValue.removingPercentEncoding ?? rawValue
+                }
+            }
+        }
+        return (true, plainFilename)
+    }
     ///
     /// `.user.js` is the convention every gallery and update server uses. The
     /// galleries that do not end their install links with it get their own
@@ -167,6 +213,24 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
                 self?.overlays.pendingUserScriptInstall = request
             }
             return .cancel
+        }
+
+        // 1c. Explicit `<a download>` or WebKit-flagged download actions must
+        //     be handled before `target="_blank"` so downloadable videos/files
+        //     never open an empty blank tab or play inline instead of saving.
+        if navigationAction.shouldPerformDownload {
+            if scheme == "http" || scheme == "https" {
+                downloads.handleWebDownload(
+                    request: navigationAction.request,
+                    boundary: downloadBoundary(for: tab),
+                    webView: webView,
+                    suggestedFileName: url.lastPathComponent,
+                    mimeType: "",
+                    totalBytes: -1
+                )
+                return .cancel
+            }
+            return .download
         }
 
         // 2. A `target="_blank"` link becomes a tab of Vela's own, created here
@@ -456,12 +520,12 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
                 return
             }
 
-            // A response WebKit cannot render is a download. Vela takes the
-            // request over here instead of letting WebKit start a WKDownload:
-            // the browser's own transfer engine can queue it, split it into
-            // range requests and copy the web view's cookies into the request.
-            // The navigation is cancelled so the page behind it stays put.
-            if !navigationResponse.canShowMIMEType {
+            // A response WebKit cannot render OR one whose server explicitly
+            // sent `Content-Disposition: attachment` (common for downloadable
+            // MP4 videos and wallpapers) is a download. Vela takes the request
+            // over here instead of letting WebKit render it inline.
+            let disposition = Self.contentDispositionAttachment(from: navigationResponse.response)
+            if !navigationResponse.canShowMIMEType || disposition.isAttachment {
                 guard let url = navigationResponse.response.url,
                       let scheme = url.scheme?.lowercased() else {
                     decisionHandler(.download)
@@ -475,11 +539,14 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
                     decisionHandler(.download)
                     return
                 }
+                let suggestedName = disposition.filename
+                    ?? navigationResponse.response.suggestedFilename
+                    ?? url.lastPathComponent
                 self.downloads.handleWebDownload(
                     request: URLRequest(url: url),
                     boundary: self.downloadBoundary(for: tab),
                     webView: webView,
-                    suggestedFileName: navigationResponse.response.suggestedFilename ?? "download",
+                    suggestedFileName: suggestedName.isEmpty ? "download" : suggestedName,
                     mimeType: navigationResponse.response.mimeType ?? "",
                     totalBytes: navigationResponse.response.expectedContentLength,
                     initialResponse: navigationResponse.response as? HTTPURLResponse

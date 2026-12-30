@@ -582,6 +582,10 @@ public struct BrowserPreferences: Codable, Equatable, Sendable {
     /// 无痕模式下允许运行用户脚本。Optional for decode compatibility; absent
     /// means off so private browsing keeps scripts blocked until opted in.
     public var allowUserScriptsInPrivateMode: Bool?
+    /// 高性能 / 云游戏模式白名单域名：跳过 WebRTC 拦截、广告过滤与非必要页面脚本以降低延迟。
+    public var highPerformanceHosts: [String]?
+    /// 用户显式关闭了内置高性能模式的云游戏域名列表。
+    public var disabledBuiltInHighPerformanceHosts: [String]?
 
     public init(
         searchEngine: SearchEngineSettings = .default,
@@ -632,7 +636,9 @@ public struct BrowserPreferences: Codable, Equatable, Sendable {
         forcedZoomEnabled: Bool? = nil,
         desktopViewportEnabled: Bool? = nil,
         pullToRefreshEnabled: Bool? = nil,
-        allowUserScriptsInPrivateMode: Bool? = nil
+        allowUserScriptsInPrivateMode: Bool? = nil,
+        highPerformanceHosts: [String]? = nil,
+        disabledBuiltInHighPerformanceHosts: [String]? = nil
     ) {
         self.searchEngine = searchEngine
         self.webSecurity = webSecurity
@@ -683,6 +689,44 @@ public struct BrowserPreferences: Codable, Equatable, Sendable {
         self.desktopViewportEnabled = desktopViewportEnabled
         self.pullToRefreshEnabled = pullToRefreshEnabled
         self.allowUserScriptsInPrivateMode = allowUserScriptsInPrivateMode
+        self.highPerformanceHosts = highPerformanceHosts
+        self.disabledBuiltInHighPerformanceHosts = disabledBuiltInHighPerformanceHosts
+    }
+
+    /// Well-known cloud gaming & low-latency WebRTC streaming domains that
+    /// automatically run in High-Performance Mode unless explicitly disabled.
+    public static let builtInHighPerformanceDomains: [String] = [
+        "ys.mihoyo.com",
+        "sr.mihoyo.com",
+        "cg.mihoyo.com",
+        "cloudgame.mihoyo.com",
+        "start.qq.com",
+        "gamematrix.qq.com",
+        "xbox.com",
+        "play.geforcenow.com",
+        "cg.163.com"
+    ]
+
+    public static func isBuiltInHighPerformanceHost(_ host: String?) -> Bool {
+        guard let raw = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !raw.isEmpty else { return false }
+        return builtInHighPerformanceDomains.contains { domain in
+            raw == domain || raw.hasSuffix(".\(domain)")
+        }
+    }
+
+    public func isHighPerformanceSite(host: String?) -> Bool {
+        guard let raw = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !raw.isEmpty else { return false }
+        if let custom = highPerformanceHosts,
+           custom.contains(where: { raw == $0 || raw.hasSuffix(".\($0)") }) {
+            return true
+        }
+        if let disabled = disabledBuiltInHighPerformanceHosts,
+           disabled.contains(where: { raw == $0 || raw.hasSuffix(".\($0)") }) {
+            return false
+        }
+        return Self.isBuiltInHighPerformanceHost(raw)
     }
 
     /// The resolved switch: 无痕模式启用脚本 is off unless explicitly turned on.

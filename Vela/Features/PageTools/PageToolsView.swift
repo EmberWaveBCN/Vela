@@ -59,6 +59,20 @@ struct PageToolsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        WebMediaSnifferView(
+                            webView: webView,
+                            tab: env?.tabManager.activeTab
+                        )
+                    } label: {
+                        toolLabel(
+                            "嗅探网页视频与媒体",
+                            symbol: "film.stack",
+                            topHex: 0x9333EA,
+                            bottomHex: 0x6B21A8,
+                            detail: "扫描页面中的 MP4 / 视频流并一键下载"
+                        )
+                    }
                     toolButton("复制链接", symbol: "link", topHex: 0x2563EB, bottomHex: 0x1D4ED8) {
                         copyLink()
                     }

@@ -341,10 +341,74 @@ public final class BrowserWebCoordinator: NSObject {
             handlePermissionAsk(message, webView: webView)
         case .mediaFullscreen:
             handleMediaFullscreenMessage(message, webView: webView)
+        case .blobDownload:
+            handleBlobDownloadMessage(message, tab: tab)
         case .userScript:
             handleUserScriptMessage(message, tab: tab, webView: webView)
         case .none:
             break
+        }
+    }
+
+    private func handleBlobDownloadMessage(_ message: WKScriptMessage, tab: BrowserTabState) {
+        guard let payload = message.body as? [String: Any],
+              let dataUrl = payload["dataUrl"] as? String,
+              let commaIdx = dataUrl.firstIndex(of: ",") else { return }
+        let base64 = String(dataUrl[dataUrl.index(after: commaIdx)...])
+        let rawName = (payload["filename"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let mimeType = (payload["mimeType"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let sourceUrlString = payload["sourceUrl"] as? String ?? tab.url
+        let boundary = downloadBoundary(for: tab)
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let decoded: Data? = await Task.detached(priority: .utility) {
+                Data(base64Encoded: base64, options: .ignoreUnknownCharacters)
+            }.value
+            guard let data = decoded, !data.isEmpty else { return }
+            let resolvedName: String = {
+                if !rawName.isEmpty { return rawName }
+                if mimeType.contains("mp4") { return "video-\(Int(Date().timeIntervalSince1970)).mp4" }
+                if mimeType.contains("webm") { return "video-\(Int(Date().timeIntervalSince1970)).webm" }
+                if mimeType.contains("quicktime") { return "video-\(Int(Date().timeIntervalSince1970)).mov" }
+                if mimeType.contains("png") { return "image-\(Int(Date().timeIntervalSince1970)).png" }
+                if mimeType.contains("jpeg") || mimeType.contains("jpg") { return "image-\(Int(Date().timeIntervalSince1970)).jpg" }
+                return "download-\(Int(Date().timeIntervalSince1970))"
+            }()
+            let responseURL = URL(string: sourceUrlString) ?? URL(string: "about:blank")!
+            let response = URLResponse(
+                url: responseURL,
+                mimeType: mimeType.isEmpty ? nil : mimeType,
+                expectedContentLength: data.count,
+                textEncodingName: nil
+            )
+            _ = try? await self.downloads.saveScriptFile(
+                data,
+                response: response,
+                suggestedName: resolvedName,
+                boundary: boundary
+            )
+        }
+    }
+
+    /// Scans the active web view for downloadable video and audio media URLs.
+    public func sniffMedia(in webView: WKWebView) async -> [SniffedWebMedia] {
+        guard let raw = try? await webView.evaluateJavaScript(WebPageScripts.mediaSnifferScript) as? [[String: Any]] else {
+            return []
+        }
+        return raw.compactMap { dict in
+            guard let urlString = dict["url"] as? String,
+                  let url = URL(string: urlString) else { return nil }
+            let kindRaw = dict["kind"] as? String ?? "file"
+            let kind = SniffedWebMedia.Kind(rawValue: kindRaw) ?? .file
+            let title = (dict["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let mime = dict["mimeType"] as? String ?? ""
+            return SniffedWebMedia(
+                url: url,
+                kind: kind,
+                title: title.isEmpty ? url.lastPathComponent : title,
+                mimeType: mime
+            )
         }
     }
 
@@ -782,11 +846,20 @@ public final class BrowserWebCoordinator: NSObject {
 // MARK: - Configuration providing
 
 extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
+    private static let highPerformanceDocumentStartBridges = [
+        WKUserScript(source: WebPageScripts.permissionBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true),
+        WKUserScript(source: WebPageScripts.historyApiBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    ]
     private static let documentStartBridges = [
         WKUserScript(source: WebPageScripts.permissionBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true),
         WKUserScript(source: WebPageScripts.historyApiBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true),
         WKUserScript(source: WebPageScripts.fullscreenBridge, injectionTime: .atDocumentStart, forMainFrameOnly: false)
     ]
+    private static let blobDownloadBridgeScript = WKUserScript(
+        source: WebPageScripts.blobDownloadBridge,
+        injectionTime: .atDocumentEnd,
+        forMainFrameOnly: true
+    )
     private static let dntUserScript = WKUserScript(
         source: """
         (function () {
@@ -869,13 +942,15 @@ extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
         tab: BrowserTabState,
         url: URL?
     ) {
+        let isHighPerf = settings.isHighPerformanceSite(host: url?.host)
+
         // Document-start scripts. Order matters: the history bridge has to be in
         // place before the page's own scripts can call pushState.
         //
-        // The WebRTC guard goes first and into every frame. A page can open a
-        // peer connection from an iframe, so a main-frame-only guard would
-        // leave exactly the case an ad or tracking frame exploits covered.
-        if let rtcGuard = WebRTCGuard.script(for: settings.webRTCProtection) {
+        // High-performance / cloud gaming sites skip WebRTC interception and
+        // non-essential page observers so native WebRTC video, audio, and input
+        // run at full frame rate with minimal latency.
+        if !isHighPerf, let rtcGuard = WebRTCGuard.script(for: settings.webRTCProtection) {
             controller.addUserScript(
                 WKUserScript(
                     source: rtcGuard,
@@ -885,7 +960,7 @@ extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
             )
         }
 
-        if settings.preferences.webSecurity.sendDoNotTrack {
+        if !isHighPerf, settings.preferences.webSecurity.sendDoNotTrack {
             controller.addUserScript(Self.dntUserScript)
         }
 
@@ -894,8 +969,12 @@ extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
         // * Permissions belong to the top document.
         // * The history bridge writes the tab's address, and a frame's own
         //   `pushState` is not the page's address: the top document only.
-        for script in Self.documentStartBridges {
+        for script in (isHighPerf ? Self.highPerformanceDocumentStartBridges : Self.documentStartBridges) {
             controller.addUserScript(script)
+        }
+
+        if isHighPerf {
+            return
         }
 
         if settings.preferences.allowsPinchZoom {
@@ -927,15 +1006,13 @@ extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
             controller.addUserScript(Self.desktopViewportUserScript)
         }
         #endif
-        // Main frame only: the toolbar reacts to the page scrolling, and a
-        // frame scrolling inside the page is not the page scrolling. The
-        // report also crosses the bridge, so a frame's report was both wrong
-        // and a message the host had to reject.
+        // Mobile-only scroll & bottom-strip tint reporters are skipped on Mac
+        // Catalyst to keep desktop/gaming pages completely free of extra DOM work.
+        #if !targetEnvironment(macCatalyst)
         controller.addUserScript(Self.scrollReporterUserScript)
-        // The page ends above the command bar, so the strip the bar sits in is
-        // painted by the shell. This is what tells it which colour the page
-        // itself uses there.
         controller.addUserScript(Self.pageBackgroundReporterUserScript)
+        #endif
+        controller.addUserScript(Self.blobDownloadBridgeScript)
         // The top document keeps the bridge so a newly picked element can be
         // hidden immediately. Frames only need it when manual rules exist at
         // all. The default empty rule set otherwise causes a native round trip
@@ -1132,6 +1209,11 @@ extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
     }
 
     func updateContentRules(forHost host: String?, in controller: WKUserContentController) {
+        if settings.isHighPerformanceSite(host: host) {
+            Self.swapRuleList(nil, in: controller, ledger: attachedContentRules)
+            Self.swapRuleList(nil, in: controller, ledger: attachedTrackingRules)
+            return
+        }
         Self.swapRuleList(
             contentBlocker.ruleList(forHost: host),
             in: controller,
@@ -1231,8 +1313,17 @@ extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
 
         configuration.allowsInlineMediaPlayback = true
         configuration.allowsPictureInPictureMediaPlayback = true
-        // Audible playback requires a gesture. Silent media may autoplay.
-        configuration.mediaTypesRequiringUserActionForPlayback = .audio
+        #if targetEnvironment(macCatalyst)
+        // Desktop & cloud-gaming pages expect immediate audio/video stream playback.
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+        #else
+        if settings.isHighPerformanceSite(host: URL(string: tab.url)?.host) {
+            configuration.mediaTypesRequiringUserActionForPlayback = []
+        } else {
+            // Audible playback requires a gesture. Silent media may autoplay.
+            configuration.mediaTypesRequiringUserActionForPlayback = .audio
+        }
+        #endif
 
         // A description is what a `target="_blank"` popup inherits; without it
         // WebKit refuses to create the configuration at all.

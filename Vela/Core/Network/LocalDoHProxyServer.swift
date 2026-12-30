@@ -267,7 +267,8 @@ public final class LocalDoHProxyServer: @unchecked Sendable {
     /// Builds a `Network.ProxyConfiguration` pointing at this running loopback server.
     public func makeProxyConfiguration(
         dohEndpointHost: String?,
-        allowFailover: Bool
+        allowFailover: Bool,
+        additionalExcludedDomains: [String] = []
     ) -> ProxyConfiguration? {
         guard let activePort = port,
               let nwPort = NWEndpoint.Port(rawValue: activePort) else {
@@ -287,6 +288,9 @@ public final class LocalDoHProxyServer: @unchecked Sendable {
         ]
         if let dohEndpointHost, !dohEndpointHost.isEmpty {
             excluded.append(dohEndpointHost.lowercased())
+        }
+        for domain in additionalExcludedDomains where !domain.isEmpty && !excluded.contains(domain) {
+            excluded.append(domain)
         }
         configuration.excludedDomains = excluded
         return configuration

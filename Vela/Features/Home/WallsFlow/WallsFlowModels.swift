@@ -3,8 +3,8 @@
 //  Vela
 //
 //  Persistent state and media storage for the WallsFlow-inspired new-tab
-//  dashboard across iPhone, iPad, and macOS: live scenes (including Black Hole),
-//  local video/image wallpapers, auto-rotation, physics particle effects with
+//  dashboard across iPhone, iPad, and macOS: built-in Misty Forest live scene,
+//  local video/image wallpapers, physics particle effects with interactive
 //  accumulation, weather widget, glass palettes, daily mantra, and to-dos.
 //
 
@@ -14,31 +14,39 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 public enum WallsFlowWallpaperKind: String, CaseIterable, Codable, Identifiable, Sendable {
-    case blackHole
-    case aurora
-    case tide
-    case ember
-    case starfield
     case mistyForest
-    case sakura
     case customVideo
     case customImage
 
     public var id: String { rawValue }
 
     public static var builtInScenes: [WallsFlowWallpaperKind] {
-        [.blackHole, .aurora, .tide, .ember, .starfield, .mistyForest, .sakura]
+        [.mistyForest]
+    }
+
+    /// Official WallsFlow gallery URL for discovering more live wallpapers.
+    public static let downloadMoreURL = URL(
+        string: "https://wallsflow.com/?utm_source=wallsflow_extension&utm_medium=referral&utm_campaign=newtab&utm_content=download_more"
+    )!
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? "mistyForest"
+        switch raw {
+        case "customVideo":
+            self = .customVideo
+        case "customImage":
+            self = .customImage
+        default:
+            // Auto-migrate retired built-in scenes (blackHole, aurora, tide,
+            // ember, starfield, sakura) seamlessly to Misty Forest.
+            self = .mistyForest
+        }
     }
 
     public var displayName: String {
         switch self {
-        case .blackHole: return "深空黑洞"
-        case .aurora: return "极光流光"
-        case .tide: return "潮汐微光"
-        case .ember: return "晚霞余晖"
-        case .starfield: return "深空星轨"
         case .mistyForest: return "晨雾山林"
-        case .sakura: return "落樱微风"
         case .customVideo: return "本地视频"
         case .customImage: return "本地图片"
         }
@@ -46,13 +54,7 @@ public enum WallsFlowWallpaperKind: String, CaseIterable, Codable, Identifiable,
 
     public var subtitle: String {
         switch self {
-        case .blackHole: return "星环吸积盘流光"
-        case .aurora: return "极夜流光幕布"
-        case .tide: return "深海青蓝波纹"
-        case .ember: return "暖橘暮光云海"
-        case .starfield: return "星云视差漫游"
-        case .mistyForest: return "远山薄雾轻移"
-        case .sakura: return "柔粉微风花瓣"
+        case .mistyForest: return "远山薄雾轻移，静谧自然"
         case .customVideo: return "循环动态视频"
         case .customImage: return "自定义高清图"
         }
@@ -60,20 +62,12 @@ public enum WallsFlowWallpaperKind: String, CaseIterable, Codable, Identifiable,
 
     public var previewColors: [Color] {
         switch self {
-        case .blackHole:
-            return [Color(red: 0.02, green: 0.03, blue: 0.06), Color(red: 0.16, green: 0.28, blue: 0.36), Color(red: 0.56, green: 0.38, blue: 0.30)]
-        case .aurora:
-            return [Color(red: 0.04, green: 0.08, blue: 0.17), Color(red: 0.08, green: 0.54, blue: 0.52), Color(red: 0.34, green: 0.22, blue: 0.62)]
-        case .tide:
-            return [Color(red: 0.03, green: 0.12, blue: 0.20), Color(red: 0.06, green: 0.38, blue: 0.52), Color(red: 0.16, green: 0.62, blue: 0.68)]
-        case .ember:
-            return [Color(red: 0.16, green: 0.08, blue: 0.14), Color(red: 0.72, green: 0.28, blue: 0.22), Color(red: 0.94, green: 0.58, blue: 0.30)]
-        case .starfield:
-            return [Color(red: 0.03, green: 0.04, blue: 0.10), Color(red: 0.11, green: 0.12, blue: 0.28), Color(red: 0.24, green: 0.18, blue: 0.42)]
         case .mistyForest:
-            return [Color(red: 0.07, green: 0.14, blue: 0.14), Color(red: 0.16, green: 0.32, blue: 0.30), Color(red: 0.44, green: 0.58, blue: 0.55)]
-        case .sakura:
-            return [Color(red: 0.18, green: 0.11, blue: 0.22), Color(red: 0.58, green: 0.30, blue: 0.44), Color(red: 0.95, green: 0.70, blue: 0.76)]
+            return [
+                Color(red: 0.06, green: 0.13, blue: 0.15),
+                Color(red: 0.16, green: 0.33, blue: 0.32),
+                Color(red: 0.44, green: 0.60, blue: 0.56)
+            ]
         case .customVideo:
             return [Color(red: 0.12, green: 0.16, blue: 0.24), Color(red: 0.26, green: 0.38, blue: 0.56)]
         case .customImage:
@@ -174,8 +168,8 @@ public enum WallsFlowParticleEffect: String, CaseIterable, Codable, Identifiable
     public var subtitle: String {
         switch self {
         case .none: return "不显示环境微粒"
-        case .snow: return "支持底部与控件顶部物理积雪"
-        case .petals: return "花瓣随风飘落并在底部堆积"
+        case .snow: return "逐渐累积，移动鼠标或滑动可清扫积雪"
+        case .petals: return "花瓣随风飘落并在底部堆积，可轻扫吹散"
         case .rain: return "雨滴落在控件与底部产生溅射"
         case .fireflies: return "柔和光点随微风缓动闪烁"
         }
@@ -213,7 +207,7 @@ public struct WallsFlowTodoItem: Identifiable, Codable, Equatable, Sendable {
 
 public struct WallsFlowPreferences: Codable, Equatable, Sendable {
     public var useWallsFlowHome: Bool = true
-    public var wallpaper: WallsFlowWallpaperKind = .blackHole
+    public var wallpaper: WallsFlowWallpaperKind = .mistyForest
     public var customVideoFilename: String? = nil
     public var customImageFilename: String? = nil
     public var rotationInterval: WallsFlowRotationInterval = .off
@@ -243,7 +237,7 @@ public struct WallsFlowPreferences: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         useWallsFlowHome = try c.decodeIfPresent(Bool.self, forKey: .useWallsFlowHome) ?? true
-        wallpaper = try c.decodeIfPresent(WallsFlowWallpaperKind.self, forKey: .wallpaper) ?? .blackHole
+        wallpaper = try c.decodeIfPresent(WallsFlowWallpaperKind.self, forKey: .wallpaper) ?? .mistyForest
         customVideoFilename = try c.decodeIfPresent(String.self, forKey: .customVideoFilename)
         customImageFilename = try c.decodeIfPresent(String.self, forKey: .customImageFilename)
         rotationInterval = try c.decodeIfPresent(WallsFlowRotationInterval.self, forKey: .rotationInterval) ?? .off
@@ -312,12 +306,15 @@ public final class WallsFlowStore {
     }
 
     public func advanceWallpaperIfRotating() {
-        let scenes = WallsFlowWallpaperKind.builtInScenes
-        guard let currentIndex = scenes.firstIndex(of: preferences.wallpaper) else {
-            preferences.wallpaper = scenes.first ?? .blackHole
+        var candidates: [WallsFlowWallpaperKind] = [.mistyForest]
+        if customVideoURL != nil { candidates.append(.customVideo) }
+        if customImageURL != nil { candidates.append(.customImage) }
+        guard candidates.count > 1,
+              let idx = candidates.firstIndex(of: preferences.wallpaper) else {
+            preferences.wallpaper = .mistyForest
             return
         }
-        preferences.wallpaper = scenes[(currentIndex + 1) % scenes.count]
+        preferences.wallpaper = candidates[(idx + 1) % candidates.count]
     }
 
     public static var mediaDirectory: URL {
@@ -345,7 +342,7 @@ public final class WallsFlowStore {
         }
         preferences.customVideoFilename = nil
         if preferences.wallpaper == .customVideo {
-            preferences.wallpaper = .blackHole
+            preferences.wallpaper = .mistyForest
         }
         mediaRevision &+= 1
     }
@@ -356,7 +353,7 @@ public final class WallsFlowStore {
         }
         preferences.customImageFilename = nil
         if preferences.wallpaper == .customImage {
-            preferences.wallpaper = .blackHole
+            preferences.wallpaper = .mistyForest
         }
         mediaRevision &+= 1
     }

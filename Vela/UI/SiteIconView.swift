@@ -41,6 +41,9 @@ struct SiteIconView: View {
     var persistentCacheKey: String? = nil
     /// Bumped when the user manually refreshes a persisted icon.
     var refreshToken: Int = 0
+    /// When false, renders the favicon or letter directly without an opaque
+    /// outer background box or hairline border (for unified glass tiles).
+    var showsBackgroundPlate: Bool = true
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
@@ -62,7 +65,8 @@ struct SiteIconView: View {
         cornerRadius: CGFloat? = nil,
         allowsPageDiscovery: Bool = false,
         persistentCacheKey: String? = nil,
-        refreshToken: Int = 0
+        refreshToken: Int = 0,
+        showsBackgroundPlate: Bool = true
     ) {
         self.host = host
         self.size = size
@@ -72,6 +76,7 @@ struct SiteIconView: View {
         self.allowsPageDiscovery = allowsPageDiscovery
         self.persistentCacheKey = persistentCacheKey
         self.refreshToken = refreshToken
+        self.showsBackgroundPlate = showsBackgroundPlate
         if let persistentCacheKey,
            let cached = HomeFavoriteIconStore.shared.memoryCachedIcon(forKey: persistentCacheKey) {
             _image = State(initialValue: cached.image)
@@ -89,8 +94,10 @@ struct SiteIconView: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: resolvedCornerRadius, style: .continuous)
-                .fill(iconBackground)
+            if showsBackgroundPlate {
+                RoundedRectangle(cornerRadius: resolvedCornerRadius, style: .continuous)
+                    .fill(iconBackground)
+            }
 
             if let image {
                 Image(uiImage: image)
@@ -104,15 +111,19 @@ struct SiteIconView: View {
                     // no corners to round and keeps its own silhouette.
                     .clipShape(
                         RoundedRectangle(
-                            cornerRadius: hasOpaqueCanvas ? artworkCornerRadius : 0,
+                            cornerRadius: hasOpaqueCanvas ? (showsBackgroundPlate ? artworkCornerRadius : resolvedCornerRadius) : 0,
                             style: .continuous
                         )
                     )
-                    .padding(size * Self.iconInset)
+                    .padding(showsBackgroundPlate ? size * Self.iconInset : 0)
             } else {
                 Text(initial)
-                    .font(.system(size: size * BrowserSiteIconStyle.initialRatio, weight: .semibold, design: .rounded))
-                    .foregroundStyle(BrowserSiteIconStyle.initialColor(hue: hue, dark: colorScheme == .dark))
+                    .font(.system(size: size * (showsBackgroundPlate ? BrowserSiteIconStyle.initialRatio : 0.62), weight: .semibold, design: .rounded))
+                    .foregroundStyle(
+                        showsBackgroundPlate
+                            ? BrowserSiteIconStyle.initialColor(hue: hue, dark: colorScheme == .dark)
+                            : Color(hue: hue, saturation: 0.45, brightness: 0.96)
+                    )
                     .minimumScaleFactor(0.6)
             }
         }
@@ -123,12 +134,14 @@ struct SiteIconView: View {
         // silhouette too.
         .clipShape(RoundedRectangle(cornerRadius: resolvedCornerRadius, style: .continuous))
         .overlay {
-            // A hairline that keeps the tile reading as a tile over any
-            // backdrop, the way Via's tiles hold their edge on a picture.
-            RoundedRectangle(cornerRadius: resolvedCornerRadius, style: .continuous)
-                .strokeBorder(Color.primary.opacity(BrowserSiteIconStyle.edgeOpacity),
-                              lineWidth: BrowserControlSize.hairline)
-                .allowsHitTesting(false)
+            if showsBackgroundPlate {
+                // A hairline that keeps the tile reading as a tile over any
+                // backdrop, the way Via's tiles hold their edge on a picture.
+                RoundedRectangle(cornerRadius: resolvedCornerRadius, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(BrowserSiteIconStyle.edgeOpacity),
+                                  lineWidth: BrowserControlSize.hairline)
+                    .allowsHitTesting(false)
+            }
         }
         .frame(width: size, height: size)
         .task(id: "\(host)|\(faviconUrl ?? "")|\(allowsThirdPartyLookup)|\(persistentCacheKey ?? "")|\(refreshToken)") {

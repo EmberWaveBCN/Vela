@@ -296,7 +296,11 @@ struct DownloadsView: View {
                     onCopyURL: {
                         UIPasteboard.general.string = task.finalUrl.isEmpty ? task.requestUrl : task.finalUrl
                         toastMessage = String(localized: "已复制下载地址", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale)
-                    }
+                    },
+                    onSetAsWallsFlowWallpaper: canSetAsWallsFlowWallpaper(task) ? { url in
+                        detailTask = nil
+                        setAsWallsFlowWallpaper(url)
+                    } : nil
                 )
             }
             .environment(env)
@@ -669,6 +673,11 @@ struct DownloadsView: View {
     @ViewBuilder
     private func rowMenuItems(for task: DownloadTask) -> some View {
         if task.status == .completed, let url = task.destinationUrl, task.fileExistsOnDisk {
+            if canSetAsWallsFlowWallpaper(task) {
+                Button("设为 WallsFlow 动态壁纸", systemImage: "sparkles.tv") {
+                    setAsWallsFlowWallpaper(url)
+                }
+            }
             Button("快速预览", systemImage: "eye") {
                 openFile(task: task, preferExternal: false)
             }
@@ -724,6 +733,24 @@ struct DownloadsView: View {
             openFile(task: task, preferExternal: false)
         } else {
             detailTask = task
+        }
+    }
+
+    private func canSetAsWallsFlowWallpaper(_ task: DownloadTask) -> Bool {
+        guard task.status == .completed, task.fileExistsOnDisk, let url = task.destinationUrl else {
+            return false
+        }
+        let ext = url.pathExtension.lowercased()
+        return ["mp4", "mov", "m4v", "jpg", "jpeg", "png", "heic", "heif", "webp"].contains(ext)
+    }
+
+    private func setAsWallsFlowWallpaper(_ url: URL) {
+        let store = WallsFlowStore.shared
+        store.importMedia(from: url)
+        if let err = store.lastImportError {
+            toastMessage = err
+        } else {
+            toastMessage = "已设为 WallsFlow 主页壁纸"
         }
     }
 
@@ -847,6 +874,7 @@ private struct DownloadDetailSheet: View {
     var onOpenSourcePage: (URL) -> Void
     var onRevealInFiles: () -> Void
     var onCopyURL: () -> Void
+    var onSetAsWallsFlowWallpaper: ((URL) -> Void)? = nil
 
     private var fileAvailable: Bool {
         task.status == .completed && task.fileExistsOnDisk && task.destinationUrl != nil
@@ -877,6 +905,14 @@ private struct DownloadDetailSheet: View {
 
             if fileAvailable, let url = task.destinationUrl {
                 Section("打开与跳转") {
+                    if let onSetAsWallsFlowWallpaper {
+                        Button {
+                            onSetAsWallsFlowWallpaper(url)
+                        } label: {
+                            SettingsActionLabel(title: "设为 WallsFlow 动态壁纸", systemImage: "sparkles.tv")
+                        }
+                    }
+
                     Button {
                         onPreview(url)
                     } label: {

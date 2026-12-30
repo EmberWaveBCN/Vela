@@ -2,134 +2,72 @@
 //  WallsFlowAmbientAudio.swift
 //  Vela
 //
-//  Zero-bloat procedural ambient soundscape mixer powered by AVAudioEngine.
-//  Synthesizes rain, ocean waves, white noise, pink noise, and brown noise
-//  locally with independent per-channel volumes and zero external audio files.
+//  Natural recorded ambient soundscape mixer powered by AVAudioPlayer:
+//  - 5 authentic natural ambient recordings (细雨、海浪、林间微风、温暖篝火、
+//    舒缓咖啡馆) downloaded silently on first play from open-source CC0/MIT
+//    audio libraries (jsDelivr CDN with GitHub raw fallback) and cached
+//    permanently under Application Support/Vela/WallsFlow/Sounds/.
+//  - Supports mixing multiple channels simultaneously with independent volume
+//    sliders, plus importing a custom local audio file (MP3 / M4A / WAV / AAC).
 //
 
-import AudioToolbox
 import AVFoundation
-import CoreAudio
 import Foundation
 import Observation
 
 public enum WallsFlowSoundChannel: String, CaseIterable, Identifiable, Sendable {
     case rain
-    case ocean
-    case whiteNoise
-    case pinkNoise
-    case brownNoise
+    case waves
+    case wind
+    case campfire
+    case cafe
+    case custom
 
     public var id: String { rawValue }
 
+    public static var builtInChannels: [WallsFlowSoundChannel] {
+        [.rain, .waves, .wind, .campfire, .cafe]
+    }
+
     public var displayName: String {
         switch self {
-        case .rain: return "雨声"
-        case .ocean: return "海浪"
-        case .whiteNoise: return "白噪音"
-        case .pinkNoise: return "粉红噪音"
-        case .brownNoise: return "褐噪音"
+        case .rain: return "窗外细雨"
+        case .waves: return "海浪潮汐"
+        case .wind: return "林间微风"
+        case .campfire: return "温暖篝火"
+        case .cafe: return "舒缓咖啡"
+        case .custom: return "本地音频"
         }
     }
 
     public var symbolName: String {
         switch self {
         case .rain: return "cloud.rain.fill"
-        case .ocean: return "water.waves"
-        case .whiteNoise: return "waveform"
-        case .pinkNoise: return "wind"
-        case .brownNoise: return "flame.fill"
+        case .waves: return "water.waves"
+        case .wind: return "wind"
+        case .campfire: return "flame.fill"
+        case .cafe: return "cup.and.saucer.fill"
+        case .custom: return "music.note.list"
         }
     }
-}
 
-/// Thread-safe parameter snapshot read by the real-time audio render callback.
-private final class AmbientAudioParams: @unchecked Sendable {
-    private let lock = NSLock()
-    private var gains: [Float] = [0.45, 0.0, 0.0, 0.0, 0.0]
-
-    func setGain(_ value: Float, at index: Int) {
-        lock.lock()
-        gains[index] = max(0, min(1, value))
-        lock.unlock()
+    fileprivate var remoteRelativePath: String? {
+        switch self {
+        case .rain: return "public/sounds/rain/rain-on-window.mp3"
+        case .waves: return "public/sounds/nature/waves.mp3"
+        case .wind: return "public/sounds/nature/wind-in-trees.mp3"
+        case .campfire: return "public/sounds/nature/campfire.mp3"
+        case .cafe: return "public/sounds/places/cafe.mp3"
+        case .custom: return nil
+        }
     }
 
-    func snapshot() -> (Float, Float, Float, Float, Float) {
-        lock.lock()
-        let result = (gains[0], gains[1], gains[2], gains[3], gains[4])
-        lock.unlock()
-        return result
-    }
-}
-
-/// Real-time audio-thread DSP state isolated inside a reference box so the
-/// `@Sendable` AVAudioSourceNode render block captures no mutable locals.
-private final class AmbientNoiseDSP: @unchecked Sendable {
-    var rngState: UInt64 = 0x9E3779B97F4A7C15
-    var b0: Float = 0
-    var b1: Float = 0
-    var b2: Float = 0
-    var b3: Float = 0
-    var b4: Float = 0
-    var b5: Float = 0
-    var b6: Float = 0
-    var brownState: Float = 0
-    var oceanLP: Float = 0
-    var rainHP: Float = 0
-    var rainPrev: Float = 0
-    var sampleCounter: UInt64 = 0
-
-    func renderSample(
-        gains: (Float, Float, Float, Float, Float),
-        invSampleRate: Double
-    ) -> Float {
-        let (gRain, gOcean, gWhite, gPink, gBrown) = gains
-
-        // Fast xorshift64* PRNG
-        rngState ^= rngState >> 12
-        rngState ^= rngState << 25
-        rngState ^= rngState >> 27
-        let raw = rngState &* 2685821657736338717
-        let white = (Float(Int32(truncatingIfNeeded: raw >> 32)) / Float(Int32.max)) * 0.28
-
-        // Pink noise (Paul Kellet filter)
-        b0 = 0.99886 * b0 + white * 0.0555179
-        b1 = 0.99332 * b1 + white * 0.0750759
-        b2 = 0.96900 * b2 + white * 0.1538520
-        b3 = 0.86650 * b3 + white * 0.3104856
-        b4 = 0.55000 * b4 + white * 0.5329522
-        b5 = -0.7616 * b5 - white * 0.0168980
-        let pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.14
-        b6 = white * 0.115926
-
-        // Brown noise
-        brownState = max(-1.0, min(1.0, (brownState + white * 0.08) * 0.996))
-        let brown = brownState * 0.55
-
-        // Rain: gentle high-shelf hiss + occasional soft droplets
-        rainHP = 0.82 * (rainHP + pink - rainPrev)
-        rainPrev = pink
-        let drop = ((raw & 0x3FF) == 0) ? (white * 0.85) : 0
-        let rain = (pink * 0.65 + rainHP * 0.55 + drop) * 0.95
-
-        // Ocean: slow breathing swell modulating warm low-pass surf
-        let sec = Double(sampleCounter) * invSampleRate
-        let swell = Float(0.32 + 0.68 * pow(0.5 + 0.5 * sin(sec * 0.62), 1.8))
-        oceanLP = oceanLP * 0.94 + (pink + brown * 0.45) * 0.06
-        let ocean = oceanLP * swell * 1.8
-
-        sampleCounter &+= 1
-        return max(
-            -0.85,
-            min(
-                0.85,
-                rain * gRain
-                    + ocean * gOcean
-                    + white * gWhite * 0.55
-                    + pink * gPink * 0.9
-                    + brown * gBrown * 0.95
-            )
-        )
+    fileprivate var remoteCandidateURLs: [URL] {
+        guard let rel = remoteRelativePath else { return [] }
+        return [
+            URL(string: "https://cdn.jsdelivr.net/gh/remvze/moodist@main/\(rel)"),
+            URL(string: "https://raw.githubusercontent.com/remvze/moodist/main/\(rel)")
+        ].compactMap { $0 }
     }
 }
 
@@ -138,44 +76,93 @@ private final class AmbientNoiseDSP: @unchecked Sendable {
 public final class WallsFlowAmbientAudio {
     public static let shared = WallsFlowAmbientAudio()
 
+    private static let customFilenameKey = "org.vela.browser.wallsflow.custom-sound.filename"
+    private static let customTitleKey = "org.vela.browser.wallsflow.custom-sound.title"
+
     public private(set) var isPlaying = false
-    public var rainVolume: Double = 0.45 { didSet { syncParams() } }
-    public var oceanVolume: Double = 0.0 { didSet { syncParams() } }
-    public var whiteVolume: Double = 0.0 { didSet { syncParams() } }
-    public var pinkVolume: Double = 0.0 { didSet { syncParams() } }
-    public var brownVolume: Double = 0.0 { didSet { syncParams() } }
+    public private(set) var downloadingChannels: Set<WallsFlowSoundChannel> = []
+    public private(set) var cachedChannels: Set<WallsFlowSoundChannel> = []
+    public private(set) var customTrackName: String? = nil
+    public var lastError: String? = nil
 
-    @ObservationIgnored private var engine: AVAudioEngine?
-    @ObservationIgnored private var sourceNode: AVAudioSourceNode?
-    @ObservationIgnored private let params = AmbientAudioParams()
+    public var volumes: [WallsFlowSoundChannel: Double] = [
+        .rain: 0.55,
+        .waves: 0.0,
+        .wind: 0.0,
+        .campfire: 0.0,
+        .cafe: 0.0,
+        .custom: 0.0
+    ]
 
-    public init() {
-        syncParams()
+    @ObservationIgnored private var players: [WallsFlowSoundChannel: AVAudioPlayer] = [:]
+    @ObservationIgnored private var downloadTasks: [WallsFlowSoundChannel: Task<Void, Never>] = [:]
+    @ObservationIgnored private let defaults: UserDefaults
+
+    public static var soundsDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("Vela/WallsFlow/Sounds", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.customTrackName = defaults.string(forKey: Self.customTitleKey)
+        refreshCachedState()
     }
 
     public func volume(for channel: WallsFlowSoundChannel) -> Double {
-        switch channel {
-        case .rain: return rainVolume
-        case .ocean: return oceanVolume
-        case .whiteNoise: return whiteVolume
-        case .pinkNoise: return pinkVolume
-        case .brownNoise: return brownVolume
-        }
+        volumes[channel] ?? 0
     }
 
     public func setVolume(_ value: Double, for channel: WallsFlowSoundChannel) {
         let clamped = max(0, min(1, value))
-        switch channel {
-        case .rain: rainVolume = clamped
-        case .ocean: oceanVolume = clamped
-        case .whiteNoise: whiteVolume = clamped
-        case .pinkNoise: pinkVolume = clamped
-        case .brownNoise: brownVolume = clamped
+        volumes[channel] = clamped
+
+        if !isPlaying { return }
+
+        if clamped <= 0.01 {
+            players[channel]?.stop()
+            players.removeValue(forKey: channel)
+            downloadTasks[channel]?.cancel()
+            downloadTasks.removeValue(forKey: channel)
+            downloadingChannels.remove(channel)
+            if !hasActiveVolume {
+                isPlaying = false
+            }
+        } else if let player = players[channel] {
+            player.volume = Float(clamped)
+            if !player.isPlaying {
+                player.play()
+            }
+        } else {
+            ensureChannelPlaying(channel)
         }
     }
 
+    public var hasCustomAudio: Bool {
+        customAudioURL != nil
+    }
+
+    public var customAudioURL: URL? {
+        guard let name = defaults.string(forKey: Self.customFilenameKey) else { return nil }
+        let url = Self.soundsDirectory.appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
     public var hasActiveVolume: Bool {
-        rainVolume > 0.01 || oceanVolume > 0.01 || whiteVolume > 0.01 || pinkVolume > 0.01 || brownVolume > 0.01
+        WallsFlowSoundChannel.allCases.contains { channel in
+            if channel == .custom && !hasCustomAudio { return false }
+            return (volumes[channel] ?? 0) > 0.01
+        }
+    }
+
+    public func isCached(_ channel: WallsFlowSoundChannel) -> Bool {
+        cachedChannels.contains(channel)
+    }
+
+    public func isDownloading(_ channel: WallsFlowSoundChannel) -> Bool {
+        downloadingChannels.contains(channel)
     }
 
     public func togglePlay() {
@@ -183,76 +170,215 @@ public final class WallsFlowAmbientAudio {
             stop()
         } else {
             if !hasActiveVolume {
-                rainVolume = 0.45
+                volumes[.rain] = 0.55
             }
             start()
         }
     }
 
     public func start() {
-        guard !isPlaying else { return }
-        syncParams()
+        lastError = nil
+        configureAudioSession()
+        isPlaying = true
 
+        for channel in WallsFlowSoundChannel.allCases {
+            if channel == .custom && !hasCustomAudio { continue }
+            if (volumes[channel] ?? 0) > 0.01 {
+                ensureChannelPlaying(channel)
+            }
+        }
+    }
+
+    public func stop() {
+        for task in downloadTasks.values {
+            task.cancel()
+        }
+        downloadTasks.removeAll()
+        downloadingChannels.removeAll()
+
+        for player in players.values {
+            player.stop()
+        }
+        players.removeAll()
+        isPlaying = false
+    }
+
+    public func importCustomAudio(from sourceURL: URL) {
+        lastError = nil
+        let didAccess = sourceURL.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess { sourceURL.stopAccessingSecurityScopedResource() }
+        }
+
+        let ext = sourceURL.pathExtension.lowercased()
+        let supported: Set<String> = ["mp3", "m4a", "wav", "aac", "aif", "aiff", "caf"]
+        guard supported.contains(ext) else {
+            lastError = "仅支持导入 MP3 / M4A / WAV / AAC 音频文件。"
+            return
+        }
+
+        let fm = FileManager.default
+        let dir = Self.soundsDirectory
+        let targetName = "custom-ambient-\(Int(Date().timeIntervalSince1970)).\(ext)"
+        let targetURL = dir.appendingPathComponent(targetName)
+
+        do {
+            if let old = defaults.string(forKey: Self.customFilenameKey) {
+                try? fm.removeItem(at: dir.appendingPathComponent(old))
+            }
+            try fm.copyItem(at: sourceURL, to: targetURL)
+            defaults.set(targetName, forKey: Self.customFilenameKey)
+            let title = sourceURL.deletingPathExtension().lastPathComponent
+            defaults.set(title, forKey: Self.customTitleKey)
+            customTrackName = title
+            refreshCachedState()
+
+            players[.custom]?.stop()
+            players.removeValue(forKey: .custom)
+            if (volumes[.custom] ?? 0) <= 0.01 {
+                volumes[.custom] = 0.65
+            }
+            if !isPlaying {
+                start()
+            } else {
+                ensureChannelPlaying(.custom)
+            }
+        } catch {
+            lastError = "导入本地音频失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func removeCustomAudio() {
+        players[.custom]?.stop()
+        players.removeValue(forKey: .custom)
+        if let old = defaults.string(forKey: Self.customFilenameKey) {
+            try? FileManager.default.removeItem(at: Self.soundsDirectory.appendingPathComponent(old))
+        }
+        defaults.removeObject(forKey: Self.customFilenameKey)
+        defaults.removeObject(forKey: Self.customTitleKey)
+        customTrackName = nil
+        volumes[.custom] = 0
+        refreshCachedState()
+        if isPlaying && !hasActiveVolume {
+            isPlaying = false
+        }
+    }
+
+    // MARK: - Playback & Silent Caching
+
+    private func localFileURL(for channel: WallsFlowSoundChannel) -> URL? {
+        if channel == .custom {
+            return customAudioURL
+        }
+        return Self.soundsDirectory.appendingPathComponent("\(channel.rawValue).mp3")
+    }
+
+    private func refreshCachedState() {
+        var next = Set<WallsFlowSoundChannel>()
+        for channel in WallsFlowSoundChannel.allCases {
+            if let url = localFileURL(for: channel), FileManager.default.fileExists(atPath: url.path) {
+                next.insert(channel)
+            }
+        }
+        cachedChannels = next
+    }
+
+    private func configureAudioSession() {
         #if !targetEnvironment(macCatalyst)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? session.setActive(true)
         #endif
+    }
 
-        let audioEngine = AVAudioEngine()
-        let outputFormat = audioEngine.outputNode.outputFormat(forBus: 0)
-        let sampleRate = outputFormat.sampleRate > 0 ? outputFormat.sampleRate : 44_100
-        let renderFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
+    private func ensureChannelPlaying(_ channel: WallsFlowSoundChannel) {
+        guard isPlaying, (volumes[channel] ?? 0) > 0.01 else { return }
+        guard let targetURL = localFileURL(for: channel) else { return }
 
-        let sharedParams = self.params
-        let dsp = AmbientNoiseDSP()
-        let invSampleRate = 1.0 / sampleRate
+        if FileManager.default.fileExists(atPath: targetURL.path) {
+            startPlayer(for: channel, url: targetURL)
+            return
+        }
 
-        let node = AVAudioSourceNode(format: renderFormat) { _, _, frameCount, audioBufferList -> OSStatus in
-            let gains = sharedParams.snapshot()
-            let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
+        guard downloadTasks[channel] == nil else { return }
+        let candidates = channel.remoteCandidateURLs
+        guard !candidates.isEmpty else { return }
 
-            for frame in 0..<Int(frameCount) {
-                let mix = dsp.renderSample(gains: gains, invSampleRate: invSampleRate)
-                for buffer in abl {
-                    guard let ptr = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
-                    ptr[frame] = mix
+        downloadingChannels.insert(channel)
+        downloadTasks[channel] = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.downloadingChannels.remove(channel)
+                self.downloadTasks.removeValue(forKey: channel)
+            }
+
+            let downloaded = await Self.fetchAudioFile(from: candidates, destination: targetURL)
+            guard !Task.isCancelled else { return }
+
+            if downloaded {
+                self.refreshCachedState()
+                if self.isPlaying, (self.volumes[channel] ?? 0) > 0.01 {
+                    self.startPlayer(for: channel, url: targetURL)
+                }
+            } else {
+                self.lastError = "未能下载「\(channel.displayName)」音源，请检查网络或导入本地音频。"
+                if self.players.isEmpty && self.downloadingChannels.isEmpty {
+                    self.isPlaying = false
                 }
             }
-            return noErr
         }
+    }
 
-        audioEngine.attach(node)
-        audioEngine.connect(node, to: audioEngine.mainMixerNode, format: renderFormat)
+    private func startPlayer(for channel: WallsFlowSoundChannel, url: URL) {
         do {
-            try audioEngine.start()
-            self.engine = audioEngine
-            self.sourceNode = node
-            self.isPlaying = true
+            let player = try AVAudioPlayer(contentsOf: url)
+            player.numberOfLoops = -1
+            player.volume = Float(volumes[channel] ?? 0.5)
+            player.prepareToPlay()
+            player.play()
+            players[channel] = player
+            lastError = nil
         } catch {
-            audioEngine.stop()
-            self.isPlaying = false
+            // Corrupt partial cache file: remove so next attempt re-downloads cleanly.
+            if channel != .custom {
+                try? FileManager.default.removeItem(at: url)
+                refreshCachedState()
+            }
+            lastError = "播放「\(channel.displayName)」失败：\(error.localizedDescription)"
         }
     }
 
-    public func stop() {
-        engine?.stop()
-        if let node = sourceNode {
-            engine?.detach(node)
-        }
-        sourceNode = nil
-        engine = nil
-        isPlaying = false
-    }
+    private nonisolated static func fetchAudioFile(from urls: [URL], destination: URL) async -> Bool {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 60
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
 
-    private func syncParams() {
-        params.setGain(Float(rainVolume), at: 0)
-        params.setGain(Float(oceanVolume), at: 1)
-        params.setGain(Float(whiteVolume), at: 2)
-        params.setGain(Float(pinkVolume), at: 3)
-        params.setGain(Float(brownVolume), at: 4)
-        if isPlaying && !hasActiveVolume {
-            stop()
+        for url in urls {
+            if Task.isCancelled { return false }
+            do {
+                var request = URLRequest(url: url)
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse,
+                      (200..<300).contains(http.statusCode),
+                      data.count > 16_384 else {
+                    continue
+                }
+                let dir = destination.deletingLastPathComponent()
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let tmp = dir.appendingPathComponent(".tmp-\(UUID().uuidString).mp3")
+                try data.write(to: tmp, options: .atomic)
+                if FileManager.default.fileExists(atPath: destination.path) {
+                    try? FileManager.default.removeItem(at: destination)
+                }
+                try FileManager.default.moveItem(at: tmp, to: destination)
+                return true
+            } catch {
+                continue
+            }
         }
+        return false
     }
 }

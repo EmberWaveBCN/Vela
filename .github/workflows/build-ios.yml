@@ -237,22 +237,57 @@ jobs:
       matrix:
         include:
           - device: iPhone
-            label: iPhone
-            selection: "-only-testing:VelaTests"
-          - device: iPad
-            label: iPad
+            label: iPhone-unit
             selection: >-
               -skip-testing:VelaTests/WebNavigationIntegrationTests
               -skip-testing:VelaTests/ShowcaseScreenshotTests
-              -skip-testing:VelaTests/CompletionRegressionTests/testGMFetchStreamsAndBinaryUploadsAndDownloadAcknowledgesSavedFile
-              -skip-testing:VelaTests/UIAndFilterRegressionTests/testInvalidCustomRuleDoesNotReplaceActiveSnapshot
+              -skip-testing:VelaTests/CompletionRegressionTests
+              -skip-testing:VelaTests/UIAndFilterRegressionTests
+              -skip-testing:VelaTests/PublicWebSmokeTests
+              -skip-testing:VelaTests/PageBridgeIntegrityTests
+              -skip-testing:VelaTests/PrivateSessionLifecycleTests
+              -skip-testing:VelaTests/PrivateSessionStoreTests
+              -skip-testing:VelaTests/ScriptStorageIntegrationTests
+              -skip-testing:VelaTests/DownloadSegmentationTests
+          - device: iPhone
+            label: iPhone-integration
+            selection: >-
+              -only-testing:VelaTests/WebNavigationIntegrationTests
+              -only-testing:VelaTests/ShowcaseScreenshotTests
+              -only-testing:VelaTests/CompletionRegressionTests
+              -only-testing:VelaTests/UIAndFilterRegressionTests
+              -only-testing:VelaTests/PublicWebSmokeTests
+              -only-testing:VelaTests/PageBridgeIntegrityTests
+              -only-testing:VelaTests/PrivateSessionLifecycleTests
+              -only-testing:VelaTests/PrivateSessionStoreTests
+              -only-testing:VelaTests/ScriptStorageIntegrationTests
+              -only-testing:VelaTests/DownloadSegmentationTests
+          - device: iPad
+            label: iPad-unit
+            selection: >-
+              -skip-testing:VelaTests/WebNavigationIntegrationTests
+              -skip-testing:VelaTests/ShowcaseScreenshotTests
+              -skip-testing:VelaTests/CompletionRegressionTests
+              -skip-testing:VelaTests/UIAndFilterRegressionTests
+              -skip-testing:VelaTests/PublicWebSmokeTests
+              -skip-testing:VelaTests/PageBridgeIntegrityTests
+              -skip-testing:VelaTests/PrivateSessionLifecycleTests
+              -skip-testing:VelaTests/PrivateSessionStoreTests
+              -skip-testing:VelaTests/ScriptStorageIntegrationTests
+              -skip-testing:VelaTests/DownloadSegmentationTests
           - device: iPad
             label: iPad-integration
             selection: >-
               -only-testing:VelaTests/WebNavigationIntegrationTests
               -only-testing:VelaTests/ShowcaseScreenshotTests
-              -only-testing:VelaTests/CompletionRegressionTests/testGMFetchStreamsAndBinaryUploadsAndDownloadAcknowledgesSavedFile
-              -only-testing:VelaTests/UIAndFilterRegressionTests/testInvalidCustomRuleDoesNotReplaceActiveSnapshot
+              -only-testing:VelaTests/CompletionRegressionTests
+              -only-testing:VelaTests/UIAndFilterRegressionTests
+              -only-testing:VelaTests/PublicWebSmokeTests
+              -only-testing:VelaTests/PageBridgeIntegrityTests
+              -only-testing:VelaTests/PrivateSessionLifecycleTests
+              -only-testing:VelaTests/PrivateSessionStoreTests
+              -only-testing:VelaTests/ScriptStorageIntegrationTests
+              -only-testing:VelaTests/DownloadSegmentationTests
     # The same image as the build, for the same SDK reason — and because a test
     # that passes against one SDK says nothing about the other.
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}

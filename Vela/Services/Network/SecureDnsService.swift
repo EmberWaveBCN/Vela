@@ -318,7 +318,8 @@ public final class SecureDnsService {
     ) {
         let config = server.makeProxyConfiguration(
             dohEndpointHost: dohHost,
-            allowFailover: allowFailover
+            allowFailover: allowFailover,
+            additionalExcludedDomains: settings.effectiveHighPerformanceBypassDomains
         )
         let policy = AppProxyDoHPolicy(
             resolver: resolver,

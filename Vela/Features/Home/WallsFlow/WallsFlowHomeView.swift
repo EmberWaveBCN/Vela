@@ -48,6 +48,12 @@ struct WallsFlowHomeView: View {
     @State private var showingNewFavorite = false
     @State private var iconRefreshTokens: [String: Int] = [:]
     @State private var snowColliders: [WallsFlowColliderSurface] = []
+    @State private var physicsController = WallsFlowPhysicsController()
+    @State private var lastHoverPoint: CGPoint? = nil
+    @State private var lastHoverTime: TimeInterval = 0
+    @State private var lastDragPoint: CGPoint? = nil
+    @State private var lastDragTime: TimeInterval = 0
+    @FocusState private var isSearchFocused: Bool
 
     private let canvasCoordinateSpace = "vela.wallsflow.canvas"
     private var isCompact: Bool { horizontalSizeClass == .compact }
@@ -82,17 +88,16 @@ struct WallsFlowHomeView: View {
                     ZStack {
                         mainCanvasContent
 
-                        // Layer 3: Real physics particle & snow accumulation overlay
-                        // (sits over the canvas with hit-testing disabled so snow
-                        // visibly accumulates on top of clock, search bar, buttons,
-                        // and along the bottom edge)
+                        // Layer 3: Real physics particle & gradual snow accumulation overlay
+                        // (hit-testing disabled; cursor hover & finger swipe feed brush events)
                         if !isPrivate, prefs.particleEffect != .none {
                             WallsFlowPhysicsOverlay(
                                 effect: prefs.particleEffect,
                                 intensity: prefs.particleIntensity,
                                 isPaused: prefs.isAnimationPaused,
                                 colliders: snowColliders,
-                                resetToken: store.accumulationResetToken
+                                resetToken: store.accumulationResetToken,
+                                controller: physicsController
                             )
                             .ignoresSafeArea(edges: .bottom)
                         }
@@ -102,6 +107,7 @@ struct WallsFlowHomeView: View {
                             Color.black.opacity(0.35)
                                 .ignoresSafeArea()
                                 .onTapGesture {
+                                    dismissSearchFocus()
                                     withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                                         isDrawerOpen = false
                                     }
@@ -111,6 +117,28 @@ struct WallsFlowHomeView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .coordinateSpace(name: canvasCoordinateSpace)
+                    .onContinuousHover(coordinateSpace: .named(canvasCoordinateSpace)) { phase in
+                        guard !isPrivate, prefs.particleEffect != .none else { return }
+                        switch phase {
+                        case let .active(location):
+                            let now = ProcessInfo.processInfo.systemUptime
+                            let velocity: CGVector
+                            if let prev = lastHoverPoint {
+                                let dt = max(0.008, now - lastHoverTime)
+                                velocity = CGVector(
+                                    dx: (location.x - prev.x) / dt,
+                                    dy: (location.y - prev.y) / dt
+                                )
+                            } else {
+                                velocity = .zero
+                            }
+                            lastHoverPoint = location
+                            lastHoverTime = now
+                            physicsController.enqueueBrush(at: location, velocity: velocity)
+                        case .ended:
+                            lastHoverPoint = nil
+                        }
+                    }
                     .onPreferenceChange(WallsFlowColliderPreferenceKey.self) { next in
                         if next != snowColliders {
                             snowColliders = next
@@ -124,6 +152,10 @@ struct WallsFlowHomeView: View {
                             timer: timer,
                             weather: weather,
                             onRequestFileImport: { showMediaImporter = true },
+                            onNavigateURL: { url in
+                                dismissSearchFocus()
+                                onNavigate(url)
+                            },
                             onOpenBrowserAppearance: onOpenAppearanceSettings,
                             onClose: {
                                 withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
@@ -145,6 +177,10 @@ struct WallsFlowHomeView: View {
                             timer: timer,
                             weather: weather,
                             onRequestFileImport: { showMediaImporter = true },
+                            onNavigateURL: { url in
+                                dismissSearchFocus()
+                                onNavigate(url)
+                            },
                             onOpenBrowserAppearance: onOpenAppearanceSettings,
                             onClose: {
                                 withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
@@ -216,6 +252,14 @@ struct WallsFlowHomeView: View {
 
     private var mainCanvasContent: some View {
         ZStack {
+            // Non-blocking background tap target so tapping empty space dismisses
+            // search focus immediately without trapping clicks on other controls.
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    dismissSearchFocus()
+                }
+
             // Centered scrollable hero (clock, weather, search bar, centered shortcuts + "+")
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: isCompact ? 18 : 22) {
@@ -251,13 +295,37 @@ struct WallsFlowHomeView: View {
                 .frame(maxWidth: 880)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, isCompact ? 16 : 36)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    dismissSearchFocus()
+                }
             }
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 24)
+                DragGesture(minimumDistance: 6, coordinateSpace: .named(canvasCoordinateSpace))
+                    .onChanged { value in
+                        guard !isPrivate, prefs.particleEffect != .none else { return }
+                        let now = ProcessInfo.processInfo.systemUptime
+                        let location = value.location
+                        let velocity: CGVector
+                        if let prev = lastDragPoint {
+                            let dt = max(0.008, now - lastDragTime)
+                            velocity = CGVector(
+                                dx: (location.x - prev.x) / dt,
+                                dy: (location.y - prev.y) / dt
+                            )
+                        } else {
+                            velocity = .zero
+                        }
+                        lastDragPoint = location
+                        lastDragTime = now
+                        physicsController.enqueueBrush(at: location, velocity: velocity)
+                    }
                     .onEnded { value in
+                        lastDragPoint = nil
                         guard let onChromeSwipe else { return }
-                        if abs(value.translation.height) > abs(value.translation.width) * 1.4 {
+                        if abs(value.translation.height) > 24,
+                           abs(value.translation.height) > abs(value.translation.width) * 1.4 {
                             onChromeSwipe(value.translation.height)
                         }
                     }
@@ -270,6 +338,7 @@ struct WallsFlowHomeView: View {
                         HStack(spacing: 10) {
                             // Ambient Focus Soundscape circle icon
                             Button {
+                                dismissSearchFocus()
                                 showSoundPopover.toggle()
                             } label: {
                                 topCornerCircleIcon(
@@ -291,6 +360,7 @@ struct WallsFlowHomeView: View {
 
                             // Notes & To-Do circle icon
                             Button {
+                                dismissSearchFocus()
                                 showNotesPopover.toggle()
                             } label: {
                                 ZStack(alignment: .topTrailing) {
@@ -322,7 +392,10 @@ struct WallsFlowHomeView: View {
                         Spacer()
 
                         // Top-right Bookmarks circle icon
-                        Button(action: onOpenBookmarks) {
+                        Button {
+                            dismissSearchFocus()
+                            onOpenBookmarks()
+                        } label: {
                             topCornerCircleIcon(symbol: "bookmark.fill", highlighted: false)
                         }
                         .buttonStyle(.plain)
@@ -366,6 +439,7 @@ struct WallsFlowHomeView: View {
 
                             // Right-edge collapsible drawer tab handle (|<- / ->|)
                             Button {
+                                dismissSearchFocus()
                                 withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                                     isDrawerOpen.toggle()
                                 }
@@ -435,12 +509,6 @@ struct WallsFlowHomeView: View {
                     .lineLimit(1)
                     .shadow(color: .black.opacity(0.35), radius: 16, y: 5)
                     .padding(.horizontal, 8)
-                    .wallsFlowSnowCollider(
-                        id: "clock-digits",
-                        coordinateSpaceName: canvasCoordinateSpace,
-                        maxCapHeight: 6.5,
-                        insetX: 16
-                    )
 
                 Text(formattedChineseDate(now))
                     .font(.system(size: isCompact ? 14 : 16, weight: .medium))
@@ -512,6 +580,7 @@ struct WallsFlowHomeView: View {
                 prompt: Text("搜索网页或输入网址…")
                     .foregroundStyle(.white.opacity(0.72))
             )
+            .focused($isSearchFocused)
             .textFieldStyle(.plain)
             .font(.system(size: isCompact ? 14 : 15, weight: .regular))
             .foregroundStyle(.white)
@@ -520,6 +589,10 @@ struct WallsFlowHomeView: View {
             .autocorrectionDisabled()
             .submitLabel(.go)
             .onSubmit(submitSearch)
+            .onKeyPress(.escape) {
+                dismissSearchFocus()
+                return .handled
+            }
 
             if !searchQuery.isEmpty {
                 Button {
@@ -588,9 +661,25 @@ struct WallsFlowHomeView: View {
         )
     }
 
+    private func dismissSearchFocus() {
+        if isSearchFocused {
+            isSearchFocused = false
+        }
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil,
+            from: nil,
+            for: nil
+        )
+    }
+
     private func submitSearch() {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else {
+            dismissSearchFocus()
+            return
+        }
+        dismissSearchFocus()
         if let direct = BrowserUrlResolver.resolveDirectUrl(trimmed) {
             searchQuery = ""
             onNavigate(direct)
@@ -649,6 +738,7 @@ struct WallsFlowHomeView: View {
 
             // Centered subtle "+" add tile directly beneath shortcuts (WallsFlow signature)
             Button {
+                dismissSearchFocus()
                 showingNewFavorite = true
             } label: {
                 Image(systemName: "plus")
@@ -906,20 +996,26 @@ private struct WallsFlowShortcutCard: View {
     let onRefreshIcon: () -> Void
     let onRemove: () -> Void
 
+    private var favoriteHost: String {
+        URL(string: favorite.url)?.host ?? favorite.url
+    }
+
     var body: some View {
         Button(action: onOpen) {
             VStack(spacing: 6) {
-                HomeFavoriteTile(
-                    isPrivate: false,
-                    favorite: favorite,
-                    showsTitle: false,
-                    iconSize: iconSize,
+                // Integrated borderless site icon sitting cleanly on the
+                // single unified translucent glass tile (no outer double ring).
+                SiteIconView(
+                    host: favoriteHost,
+                    size: iconSize,
+                    faviconUrl: favorite.faviconUrl,
+                    allowsThirdPartyLookup: true,
                     cornerRadius: 8,
-                    titleColor: .white,
-                    fillsWidth: false,
-                    iconRefreshToken: refreshToken
+                    allowsPageDiscovery: true,
+                    persistentCacheKey: favorite.id,
+                    refreshToken: refreshToken,
+                    showsBackgroundPlate: false
                 )
-                .frame(width: iconSize + 2, height: iconSize + 2)
 
                 Text(favorite.displayTitle)
                     .font(.system(size: 11, weight: .medium))
@@ -927,13 +1023,13 @@ private struct WallsFlowShortcutCard: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 6)
             .frame(width: cardSize, height: cardSize)
             .background {
-                let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
                 ZStack {
                     shape.fill(.ultraThinMaterial)
-                    shape.fill(Color.black.opacity(0.32))
+                    shape.fill(Color.black.opacity(0.30))
                     shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
                 }
                 .environment(\.colorScheme, .dark)

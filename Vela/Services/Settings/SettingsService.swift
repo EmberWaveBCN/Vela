@@ -455,12 +455,58 @@ public final class SettingsService {
         }
     }
 
-    // MARK: - WebRTC
+    // MARK: - WebRTC & High-Performance Mode
 
-    /// Whether the WebRTC guard runs at all. Defaults to on.
+    /// Whether the WebRTC guard runs at all. Defaults to off so real-time
+    /// audio/video calls and cloud gaming (e.g. Cloud Genshin) use native
+    /// WebRTC without JS interception overhead unless the user opts in.
     public var webRTCProtectionEnabled: Bool {
-        get { preferences.webRTCProtectionEnabled ?? true }
+        get { preferences.webRTCProtectionEnabled ?? false }
         set { update { $0.webRTCProtectionEnabled = newValue } }
+    }
+
+    public func isHighPerformanceSite(host: String?) -> Bool {
+        preferences.isHighPerformanceSite(host: host)
+    }
+
+    public func setHighPerformanceSite(_ enabled: Bool, host rawHost: String) {
+        let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !host.isEmpty else { return }
+        update { prefs in
+            var custom = Set((prefs.highPerformanceHosts ?? []).map { $0.lowercased() })
+            var disabled = Set((prefs.disabledBuiltInHighPerformanceHosts ?? []).map { $0.lowercased() })
+            if enabled {
+                custom.insert(host)
+                disabled.remove(host)
+            } else {
+                custom.remove(host)
+                if BrowserPreferences.isBuiltInHighPerformanceHost(host) {
+                    disabled.insert(host)
+                }
+            }
+            prefs.highPerformanceHosts = custom.isEmpty ? nil : Array(custom).sorted()
+            prefs.disabledBuiltInHighPerformanceHosts = disabled.isEmpty ? nil : Array(disabled).sorted()
+        }
+    }
+
+    public var effectiveHighPerformanceBypassDomains: [String] {
+        let disabled = Set((preferences.disabledBuiltInHighPerformanceHosts ?? []).map { $0.lowercased() })
+        var domains = BrowserPreferences.builtInHighPerformanceDomains.filter { !disabled.contains($0) }
+        if let custom = preferences.highPerformanceHosts {
+            domains.append(contentsOf: custom.map { $0.lowercased() })
+        }
+        var result: [String] = []
+        var seen = Set<String>()
+        for domain in domains where !domain.isEmpty {
+            if seen.insert(domain).inserted {
+                result.append(domain)
+            }
+            let wildcard = "*.\(domain)"
+            if seen.insert(wildcard).inserted {
+                result.append(wildcard)
+            }
+        }
+        return result
     }
 
     /// The protection mode the user picked, regardless of the on/off switch.

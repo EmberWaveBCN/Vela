@@ -314,11 +314,13 @@ struct WallsFlowSoundPopover: View {
     let audio: WallsFlowAmbientAudio
     let glassPalette: WallsFlowGlassPalette
 
+    @State private var showAudioImporter = false
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Label("专注环境音", systemImage: "music.note")
+                    Label("专注自然声", systemImage: "music.note")
                         .font(.system(size: 15, weight: .semibold))
                     Spacer()
                     Button {
@@ -337,37 +339,110 @@ struct WallsFlowSoundPopover: View {
                     .buttonStyle(.plain)
                 }
 
-                Text("原生离线合成，可自由混合多种环境声帮助进入心流。")
+                Text("精选真实自然实录，首次播放自动缓存到本地，可自由混音或导入本地音频。")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
 
+                if let error = audio.lastError {
+                    Text(error)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.red)
+                }
+
                 VStack(spacing: 12) {
-                    ForEach(WallsFlowSoundChannel.allCases) { channel in
-                        let vol = Binding<Double>(
-                            get: { audio.volume(for: channel) },
-                            set: { audio.setVolume($0, for: channel) }
-                        )
-                        HStack(spacing: 10) {
-                            Image(systemName: channel.symbolName)
-                                .font(.system(size: 14))
-                                .foregroundStyle(vol.wrappedValue > 0.01 ? glassPalette.tintColor : .secondary)
-                                .frame(width: 22)
-                            Text(channel.displayName)
-                                .font(.system(size: 13, weight: .medium))
-                                .frame(width: 58, alignment: .leading)
-                            Slider(value: vol, in: 0...1)
-                                .tint(glassPalette.tintColor)
-                            Text("\(Int((vol.wrappedValue * 100).rounded()))%")
-                                .font(.system(size: 11).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 34, alignment: .trailing)
+                    ForEach(WallsFlowSoundChannel.builtInChannels) { channel in
+                        channelRow(channel, title: channel.displayName)
+                    }
+
+                    if audio.hasCustomAudio {
+                        Divider()
+                        HStack(spacing: 6) {
+                            channelRow(.custom, title: audio.customTrackName ?? "本地音频")
+                            Button {
+                                audio.removeCustomAudio()
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 24, height: 24)
+                            }
+                            .buttonStyle(.plain)
+                            .help("移除自定义音频")
                         }
                     }
                 }
+
+                Divider()
+
+                Button {
+                    showAudioImporter = true
+                } label: {
+                    Label("导入本地音频（MP3 / M4A / WAV）", systemImage: "waveform.badge.plus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(glassPalette.tintColor)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(glassPalette.tintColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
             }
             .padding(18)
         }
-        .frame(width: horizontalSizeClass == .compact ? nil : 308)
+        .frame(width: horizontalSizeClass == .compact ? nil : 326)
+        .fileImporter(
+            isPresented: $showAudioImporter,
+            allowedContentTypes: [.audio, .mp3, .mpeg4Audio, .wav],
+            allowsMultipleSelection: false
+        ) { result in
+            if case let .success(urls) = result, let url = urls.first {
+                audio.importCustomAudio(from: url)
+            }
+        }
+    }
+
+    private func channelRow(_ channel: WallsFlowSoundChannel, title: String) -> some View {
+        let vol = Binding<Double>(
+            get: { audio.volume(for: channel) },
+            set: { audio.setVolume($0, for: channel) }
+        )
+        let downloading = audio.isDownloading(channel)
+        let cached = audio.isCached(channel)
+        return HStack(spacing: 8) {
+            ZStack {
+                if downloading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: channel.symbolName)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(vol.wrappedValue > 0.01 ? glassPalette.tintColor : .secondary)
+                }
+            }
+            .frame(width: 22)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+                if downloading {
+                    Text("下载缓存中…")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                } else if cached {
+                    Text("已缓存")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary.opacity(0.7))
+                }
+            }
+            .frame(width: 66, alignment: .leading)
+
+            Slider(value: vol, in: 0...1)
+                .tint(glassPalette.tintColor)
+
+            Text("\(Int((vol.wrappedValue * 100).rounded()))%")
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 34, alignment: .trailing)
+        }
     }
 }
 
@@ -521,6 +596,7 @@ struct WallsFlowRightDrawer: View {
     let timer: WallsFlowFocusTimer
     let weather: WallsFlowWeatherService
     let onRequestFileImport: () -> Void
+    let onNavigateURL: (URL) -> Void
     let onOpenBrowserAppearance: () -> Void
     let onClose: () -> Void
 
@@ -816,7 +892,7 @@ struct WallsFlowRightDrawer: View {
             }
 
             // Built-in live scene list
-            Text("内置动态场景（\(WallsFlowWallpaperKind.builtInScenes.count)）")
+            Text("内置动态场景")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.5))
                 .padding(.top, 2)
@@ -831,6 +907,37 @@ struct WallsFlowRightDrawer: View {
                     onDelete: nil
                 )
             }
+
+            // "Download more live wallpapers" CTA button (WallsFlow gallery)
+            Button {
+                onClose()
+                onNavigateURL(WallsFlowWallpaperKind.downloadMoreURL)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles.tv")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("下载更多动态壁纸")
+                        .font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .opacity(0.75)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Color.white.opacity(0.08))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(accent.opacity(0.35), lineWidth: 0.9)
+                )
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 6)
+            .help("前往 WallsFlow 官方壁纸库浏览并下载更多动态壁纸")
         }
     }
 
@@ -1021,7 +1128,7 @@ struct WallsFlowRightDrawer: View {
                         Text("物理环境特效")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.white)
-                        Text("飘雪与落樱支持在屏幕底部与搜索框、图标顶部实时物理堆积")
+                        Text("飘雪与落樱会随时间逐渐累积，移动鼠标或滑动屏幕即可清扫积雪")
                             .font(.system(size: 11))
                             .foregroundStyle(.white.opacity(0.52))
                     }

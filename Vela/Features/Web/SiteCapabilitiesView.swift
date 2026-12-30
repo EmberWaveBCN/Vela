@@ -41,6 +41,8 @@ struct SiteCapabilitiesView: View {
             }
 
             if !host.isEmpty {
+                highPerformanceSection
+                mediaSnifferSection
                 sitePermissionsSection
                 externalNavigationSection
             }
@@ -61,6 +63,53 @@ struct SiteCapabilitiesView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("完成") { dismiss() }
+            }
+        }
+    }
+
+    private var highPerformanceSection: some View {
+        let isEnabled = env.settings.isHighPerformanceSite(host: host)
+        let isBuiltIn = BrowserPreferences.isBuiltInHighPerformanceHost(host)
+        return Section {
+            Toggle(isOn: Binding(
+                get: { isEnabled },
+                set: { next in
+                    env.settings.setHighPerformanceSite(next, host: host)
+                    env.applyContentBlockerSettings()
+                    env.secureDns.applyCurrentSettings()
+                    _ = env.tabManager.reload(tab: tab)
+                }
+            )) {
+                HStack(spacing: 8) {
+                    Image(systemName: "bolt.fill")
+                        .foregroundStyle(isEnabled ? Color.orange : Color.secondary)
+                        .frame(width: 20)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("高性能 / 云游戏模式")
+                        Text(isBuiltIn && isEnabled ? "已为云游戏站点自动开启" : "跳过 WebRTC 拦截、规则过滤与多余脚本")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } header: {
+            Text("性能与流媒体")
+        } footer: {
+            Text("开启后将直通原生 WebRTC 与媒体流并绕过本地 DoH 代理，大幅改善云原神、云游戏及实时视频会议的流畅度。切换后将自动刷新页面。")
+        }
+    }
+
+    @ViewBuilder
+    private var mediaSnifferSection: some View {
+        if let webView = env.tabManager.webView(for: tab.id) {
+            Section {
+                NavigationLink {
+                    WebMediaSnifferView(webView: webView, tab: tab)
+                } label: {
+                    Label("嗅探并下载网页视频", systemImage: "film.stack")
+                }
+            } header: {
+                Text("媒体资源")
             }
         }
     }

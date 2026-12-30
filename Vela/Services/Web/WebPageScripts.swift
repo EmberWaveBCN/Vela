@@ -31,6 +31,9 @@ public enum WebPageScripts {
         /// A video entering or leaving the system player's full-screen
         /// presentation, which is what keeps the keyboard off the film.
         case mediaFullscreen = "velaMediaFullscreen"
+        /// Programmatic or `<a download href="blob:...">` transfers bridged
+        /// directly into Vela's download manager.
+        case blobDownload = "velaBlobDownload"
     }
 
     // MARK: - Native-looking wrappers
@@ -610,6 +613,160 @@ public enum WebPageScripts {
         state.ranges = [];
         state.index = -1;
       }
+    })();
+    """
+
+    // MARK: - Blob Download Bridge & On-Demand Media Sniffer
+
+    /// Captures `<a download href="blob:...">` clicks (including programmatic
+    /// `a.click()` used by modern video/wallpaper sites) and bridges the blob
+    /// payload cleanly into Vela's native download manager.
+    public static let blobDownloadBridge = """
+    (function () {
+      if (window.__velaBlobDownloadBridgeInstalled === true) { return; }
+      window.__velaBlobDownloadBridgeInstalled = true;
+      var HANDLER = '\(Handler.blobDownload.rawValue)';
+      var MAX_BRIDGE_BYTES = 80 * 1024 * 1024;
+
+      function tryBridgeBlobAnchor(anchor) {
+        try {
+          if (!anchor || anchor.tagName !== 'A') { return false; }
+          var href = String(anchor.getAttribute('href') || anchor.href || '');
+          if (!/^blob:/i.test(href)) { return false; }
+          if (!anchor.hasAttribute('download')) { return false; }
+          if (!window.webkit || !window.webkit.messageHandlers || !window.webkit.messageHandlers[HANDLER]) {
+            return false;
+          }
+          var suggestedName = String(anchor.getAttribute('download') || '').trim();
+          fetch(href).then(function (resp) { return resp.blob(); }).then(function (blob) {
+            if (!blob || blob.size === 0 || blob.size > MAX_BRIDGE_BYTES) { return; }
+            var reader = new FileReader();
+            reader.onloadend = function () {
+              try {
+                var result = String(reader.result || '');
+                if (!result) { return; }
+                window.webkit.messageHandlers[HANDLER].postMessage({
+                  filename: suggestedName,
+                  mimeType: String(blob.type || ''),
+                  dataUrl: result,
+                  sourceUrl: String(window.location.href || '')
+                });
+              } catch (_e) {}
+            };
+            reader.readAsDataURL(blob);
+          }).catch(function () {});
+          return true;
+        } catch (_e) {
+          return false;
+        }
+      }
+
+      document.addEventListener('click', function (event) {
+        var target = event.target;
+        var anchor = target && target.closest ? target.closest('a[download]') : null;
+        if (anchor && tryBridgeBlobAnchor(anchor)) {
+          event.preventDefault();
+        }
+      }, true);
+
+      try {
+        var origClick = HTMLAnchorElement.prototype.click;
+        if (typeof origClick === 'function') {
+          HTMLAnchorElement.prototype.click = function () {
+            if (tryBridgeBlobAnchor(this)) { return; }
+            return origClick.apply(this, arguments);
+          };
+        }
+      } catch (_e) {}
+    })();
+    """
+
+    /// On-demand JavaScript sniffer that discovers downloadable video and audio
+    /// URLs on the current page (`<video>`, `<source>`, `<audio>`, `<a download>`,
+    /// and loaded media network resources via Performance API).
+    public static let mediaSnifferScript = """
+    (function () {
+      var seen = Object.create(null);
+      var results = [];
+      var mediaExtRe = /\\.(mp4|mov|m4v|webm|m3u8|mp3|m4a|wav|flac|ogg)(?:[?#]|$)/i;
+
+      function normalize(raw) {
+        if (!raw || typeof raw !== 'string') { return ''; }
+        var trimmed = raw.trim();
+        if (!trimmed || /^javascript:/i.test(trimmed) || /^data:/i.test(trimmed)) { return ''; }
+        try { return new URL(trimmed, window.location.href).href; } catch (_e) { return trimmed; }
+      }
+
+      function inferKind(url, hintKind, mime) {
+        var m = String(mime || '').toLowerCase();
+        var u = String(url || '').toLowerCase();
+        if (hintKind === 'video' || m.indexOf('video/') === 0 || /\\.(mp4|mov|m4v|webm|m3u8)(?:[?#]|$)/.test(u)) {
+          return 'video';
+        }
+        if (hintKind === 'audio' || m.indexOf('audio/') === 0 || /\\.(mp3|m4a|wav|flac|ogg)(?:[?#]|$)/.test(u)) {
+          return 'audio';
+        }
+        return 'file';
+      }
+
+      function addCandidate(rawUrl, kind, title, mime) {
+        var url = normalize(rawUrl);
+        if (!url || !/^https?:/i.test(url)) { return; }
+        if (seen[url]) { return; }
+        seen[url] = true;
+        results.push({
+          url: url,
+          kind: inferKind(url, kind, mime),
+          title: String(title || '').trim(),
+          mimeType: String(mime || '').trim()
+        });
+      }
+
+      var videos = document.querySelectorAll('video');
+      for (var i = 0; i < videos.length; i++) {
+        var v = videos[i];
+        var vTitle = v.getAttribute('title') || v.getAttribute('aria-label') || document.title || '';
+        if (v.currentSrc) { addCandidate(v.currentSrc, 'video', vTitle, ''); }
+        if (v.src) { addCandidate(v.src, 'video', vTitle, ''); }
+        var vSources = v.querySelectorAll('source');
+        for (var j = 0; j < vSources.length; j++) {
+          addCandidate(vSources[j].src || vSources[j].getAttribute('src'), 'video', vTitle, vSources[j].type || '');
+        }
+      }
+
+      var audios = document.querySelectorAll('audio');
+      for (var a = 0; a < audios.length; a++) {
+        var au = audios[a];
+        var aTitle = au.getAttribute('title') || document.title || '';
+        if (au.currentSrc) { addCandidate(au.currentSrc, 'audio', aTitle, ''); }
+        if (au.src) { addCandidate(au.src, 'audio', aTitle, ''); }
+        var aSources = au.querySelectorAll('source');
+        for (var b = 0; b < aSources.length; b++) {
+          addCandidate(aSources[b].src || aSources[b].getAttribute('src'), 'audio', aTitle, aSources[b].type || '');
+        }
+      }
+
+      var links = document.querySelectorAll('a[href]');
+      for (var k = 0; k < links.length; k++) {
+        var link = links[k];
+        var href = link.href || link.getAttribute('href') || '';
+        if (link.hasAttribute('download') || mediaExtRe.test(href)) {
+          var lTitle = link.getAttribute('download') || link.textContent || '';
+          addCandidate(href, '', lTitle, '');
+        }
+      }
+
+      try {
+        var entries = performance.getEntriesByType('resource') || [];
+        for (var r = 0; r < entries.length; r++) {
+          var name = entries[r] && entries[r].name ? String(entries[r].name) : '';
+          if (mediaExtRe.test(name)) {
+            addCandidate(name, '', document.title || '', '');
+          }
+        }
+      } catch (_e) {}
+
+      return results.slice(0, 60);
     })();
     """
 

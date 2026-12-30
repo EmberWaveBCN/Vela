@@ -26,9 +26,13 @@ struct WallsFlowWallpaperLayer: View {
     let isPrivate: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    private static let isRunningUnitTests =
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
     private var effectivePaused: Bool {
-        isPaused || reduceMotion
+        isPaused || reduceMotion || scenePhase != .active || Self.isRunningUnitTests
     }
 
     var body: some View {

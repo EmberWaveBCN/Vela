@@ -790,66 +790,119 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
                 return
             }
 
-            tab.loadState = .finished
-            tab.isLoading = false
-            tab.estimatedProgress = 1
-            tab.lastLoadedAt = Date()
-            // A page that loaded is not a page that failed, however recently it
-            // did. Leaving the old message behind is what puts an error surface
-            // over a working page after a successful retry.
-            tab.lastFailure = nil
-            tab.runtimeState = tab.id == self.tabManager?.activeTabId ? .active : .background
-            if let url = webView.url,
-               !(tab.isOfflinePage && url.absoluteString.hasPrefix("about:")) {
-                tab.url = url.absoluteString
-                tab.pendingUrl = ""
-                // The last-good pair is what the error surface offers as "go
-                // back to the page that worked".
-                tab.lastGoodUrl = url.absoluteString
-                tab.lastGoodTitle = webView.title ?? tab.title
-            }
             if let title = webView.title, !title.isEmpty {
-                self.apply(title: title, to: tab, in: webView)
+                self.completeFinishedNavigation(navigation, in: webView, tab: tab, resolvedTitle: title)
+                return
             }
-            // `WKWebView.title` can still be empty — or still be the *previous*
-            // document's title — when `didFinish` arrives: the property is
-            // updated by an observer that runs alongside the parser, and a
-            // fast small document finishes inside that window. The second case
-            // is the one that makes a tab read with the old page's text while
-            // its content is the new page, so the document is asked even when
-            // the property looked usable, and its answer wins when it differs.
-            self.readTitleFromDocument(of: webView, tab: tab, navigation: navigation)
-            tab.canGoBack = webView.canGoBack
-            tab.canGoForward = webView.canGoForward
-            // A tab whose web view the pool let go comes back at the top of a
-            // fresh document; this is the one event that says the document is
-            // ready to be scrolled.
-            self.restoreScrollPosition(of: tab, in: webView)
-            self.applyForcedZoom(to: webView)
-            self.log(
-                tab: tab,
-                event: .finish,
-                url: webView.url?.absoluteString ?? tab.url,
-                duration: self.elapsedMilliseconds(for: webView),
-                finalUrl: webView.url?.absoluteString
-            )
-            // A finished page is worth a card. The overview draws every tab,
-            // and the cold ones — the tabs the live pool has let go — have no
-            // view to ask for a picture. This is the one moment the page is
-            // certainly loaded and laid out, so the print is taken here and
-            // kept for the overview to find later.
-            //
-            // The tab the user is reading is left out. `takeSnapshot` is a
-            // full repaint readback on the main thread, and on the heaviest
-            // pages — which is where a load already costs the most — taking it
-            // in the moment the document finishes competes with the page's own
-            // boot. That tab's picture is taken by `activateTab` the moment the
-            // user leaves it, which is the moment the overview can need it.
-            if self.tabManager?.activeTabId != tab.id {
-                self.tabManager?.capturePreview(for: tab.id)
+
+            // When WebKit fires `didFinish` synchronously on a fast small
+            // document, `WKWebView.title` can still be empty for a turn. Query
+            // `document.title` (bounded to 250 ms) before marking the tab
+            // finished so settled tabs never briefly report an empty title.
+            Task { @MainActor [weak self, weak webView] in
+                guard let self, let webView else { return }
+                let resolvedTitle = await self.quickDocumentTitle(of: webView)
+                guard self.tab(for: webView) === tab,
+                      !self.isStale(navigation, in: webView) else { return }
+                self.completeFinishedNavigation(navigation, in: webView, tab: tab, resolvedTitle: resolvedTitle)
             }
-            self.tabManager?.schedulePersistSession()
         }
+    }
+
+    @MainActor
+    private func quickDocumentTitle(of webView: WKWebView) async -> String {
+        if let live = webView.title, !live.isEmpty {
+            return live
+        }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
+            var resumed = false
+            let finish: @MainActor (String) -> Void = { value in
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(returning: value)
+            }
+            webView.evaluateJavaScript("document.title") { value, _ in
+                let text = (value as? String) ?? ""
+                Task { @MainActor in
+                    let resolved = !text.isEmpty ? text : (webView.title ?? "")
+                    finish(resolved)
+                }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                finish(webView.title ?? "")
+            }
+        }
+    }
+
+    @MainActor
+    private func completeFinishedNavigation(
+        _ navigation: WKNavigation?,
+        in webView: WKWebView,
+        tab: BrowserTabState,
+        resolvedTitle: String
+    ) {
+        tab.loadState = .finished
+        tab.isLoading = false
+        tab.estimatedProgress = 1
+        tab.lastLoadedAt = Date()
+        // A page that loaded is not a page that failed, however recently it
+        // did. Leaving the old message behind is what puts an error surface
+        // over a working page after a successful retry.
+        tab.lastFailure = nil
+        tab.runtimeState = tab.id == self.tabManager?.activeTabId ? .active : .background
+        if let url = webView.url,
+           !(tab.isOfflinePage && url.absoluteString.hasPrefix("about:")) {
+            tab.url = url.absoluteString
+            tab.pendingUrl = ""
+            // The last-good pair is what the error surface offers as "go
+            // back to the page that worked".
+            tab.lastGoodUrl = url.absoluteString
+            tab.lastGoodTitle = !resolvedTitle.isEmpty ? resolvedTitle : (webView.title ?? tab.title)
+        }
+        if !resolvedTitle.isEmpty {
+            self.apply(title: resolvedTitle, to: tab, in: webView)
+        } else if let title = webView.title, !title.isEmpty {
+            self.apply(title: title, to: tab, in: webView)
+        }
+        // `WKWebView.title` can still be empty — or still be the *previous*
+        // document's title — when `didFinish` arrives: the property is
+        // updated by an observer that runs alongside the parser, and a
+        // fast small document finishes inside that window. The second case
+        // is the one that makes a tab read with the old page's text while
+        // its content is the new page, so the document is asked even when
+        // the property looked usable, and its answer wins when it differs.
+        self.readTitleFromDocument(of: webView, tab: tab, navigation: navigation)
+        tab.canGoBack = webView.canGoBack
+        tab.canGoForward = webView.canGoForward
+        // A tab whose web view the pool let go comes back at the top of a
+        // fresh document; this is the one event that says the document is
+        // ready to be scrolled.
+        self.restoreScrollPosition(of: tab, in: webView)
+        self.applyForcedZoom(to: webView)
+        self.log(
+            tab: tab,
+            event: .finish,
+            url: webView.url?.absoluteString ?? tab.url,
+            duration: self.elapsedMilliseconds(for: webView),
+            finalUrl: webView.url?.absoluteString
+        )
+        // A finished page is worth a card. The overview draws every tab,
+        // and the cold ones — the tabs the live pool has let go — have no
+        // view to ask for a picture. This is the one moment the page is
+        // certainly loaded and laid out, so the print is taken here and
+        // kept for the overview to find later.
+        //
+        // The tab the user is reading is left out. `takeSnapshot` is a
+        // full repaint readback on the main thread, and on the heaviest
+        // pages — which is where a load already costs the most — taking it
+        // in the moment the document finishes competes with the page's own
+        // boot. That tab's picture is taken by `activateTab` the moment the
+        // user leaves it, which is the moment the overview can need it.
+        if self.tabManager?.activeTabId != tab.id {
+            self.tabManager?.capturePreview(for: tab.id)
+        }
+        self.tabManager?.schedulePersistSession()
     }
 
     /// Restores the position a discarded or restored tab was left at.

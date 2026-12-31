@@ -32,9 +32,24 @@ public final class BrowserDatabase: @unchecked Sendable {
     }
 
     static func migrate(_ database: SQLiteDatabase) throws {
+        // Fast read-only version check so normal launches on an up-to-date
+        // database skip opening a BEGIN IMMEDIATE write transaction and running
+        // full CREATE TABLE / PRAGMA table_info DDL on the main thread.
+        let hasState = try database.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [.text(BrowserSchema.stateTable)]) > 0
+        if hasState {
+            let value = try database.query("SELECT value FROM \(BrowserSchema.stateTable) WHERE key = 'schema_version'") { $0.string(at: 0) }.first
+            if let value {
+                guard let version = Int(value), version >= 0 else { throw MigrationError.invalidVersion(value) }
+                guard version <= BrowserSchema.velaSchemaVersion else { throw MigrationError.unsupportedVersion(version) }
+                if version == BrowserSchema.velaSchemaVersion {
+                    return
+                }
+            }
+        }
+
         try database.transaction {
-            let hasState = try database.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [.text(BrowserSchema.stateTable)]) > 0
-            if hasState {
+            let hasStateTx = try database.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [.text(BrowserSchema.stateTable)]) > 0
+            if hasStateTx {
                 let value = try database.query("SELECT value FROM \(BrowserSchema.stateTable) WHERE key = 'schema_version'") { $0.string(at: 0) }.first
                 if let value {
                     guard let version = Int(value), version >= 0 else { throw MigrationError.invalidVersion(value) }

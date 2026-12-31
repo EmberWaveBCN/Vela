@@ -62,7 +62,11 @@ final class TabPreviewStore {
         } else {
             directory = nil
         }
-        pruneIfNeeded()
+        if let directory {
+            fileQueue.async {
+                Self.pruneIfNeeded(in: directory)
+            }
+        }
     }
 
     /// Memory-only lookup for immediate synchronous renders (such as lifted
@@ -183,9 +187,8 @@ final class TabPreviewStore {
 
     /// Keeps the folder from growing without bound across sessions. The newest
     /// files are the ones a restored session is most likely to name.
-    private func pruneIfNeeded() {
-        guard let directory,
-              let files = try? FileManager.default.contentsOfDirectory(
+    nonisolated private static func pruneIfNeeded(in directory: URL) {
+        guard let files = try? FileManager.default.contentsOfDirectory(
                   at: directory,
                   includingPropertiesForKeys: [.contentModificationDateKey],
                   options: [.skipsHiddenFiles]

@@ -104,13 +104,36 @@ extension BrowserWebCoordinator: WKUIDelegate {
             privacyMode = tabManager?.newPagePrivacyMode ?? openerTab?.privacyMode ?? .regular
         }
 
-        tabManager?.openTab(
+        let popupTab = tabManager?.openTab(
             adopting: popup,
             url: navigationAction.request.url,
             privacyMode: privacyMode,
             openerTabId: openerTab?.id ?? "",
             activate: !settings.preferences.openNewTabsInBackground
         )
+        if let popupTab {
+            if popup.configuration.userContentController !== opener.configuration.userContentController {
+                updateContentRules(
+                    forHost: navigationAction.request.url?.host,
+                    in: popup.configuration.userContentController
+                )
+            }
+            // Carry over opener's already-injected world bindings onto the
+            // adopted popup tab so initial userscript authorization succeeds
+            // immediately before a subsequent navigation refreshes scripts.
+            if let openerTab,
+               settings.preferences.allowsUserScripts(for: popupTab.privacyMode) {
+                let openerPrefix = openerTab.id + "|"
+                for (key, world) in userScriptWorlds where key.hasPrefix(openerPrefix) {
+                    let scriptId = String(key.dropFirst(openerPrefix.count))
+                    let popupKey = popupTab.id + "|" + scriptId
+                    userScriptWorlds[popupKey] = world
+                    if let version = userScriptVersions[key] {
+                        userScriptVersions[popupKey] = version
+                    }
+                }
+            }
+        }
         return popup
     }
 

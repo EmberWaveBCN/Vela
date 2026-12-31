@@ -1081,6 +1081,7 @@ private struct TabOverviewCardItem: View {
     @State private var isDismissing = false
     @State private var isArmed = false
     @State private var snapshot: UIImage?
+    @State private var dismissCommitTask: Task<Void, Never>?
 
     private struct SnapshotTaskKey: Equatable {
         var aspectBucket: Int
@@ -1148,6 +1149,10 @@ private struct TabOverviewCardItem: View {
                 if snapshot == nil {
                     snapshot = await env.tabManager.previewImage(for: tab.id)
                 }
+            }
+            .onDisappear {
+                dismissCommitTask?.cancel()
+                dismissCommitTask = nil
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(tab.displayTitle)
@@ -1384,7 +1389,10 @@ private struct TabOverviewCardItem: View {
             dragY = targetY
         }
         let removeDelay = max(0.09, duration * 0.68)
-        DispatchQueue.main.asyncAfter(deadline: .now() + removeDelay) {
+        dismissCommitTask?.cancel()
+        dismissCommitTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(removeDelay))
+            guard !Task.isCancelled else { return }
             onCommitClose()
         }
     }
@@ -1400,7 +1408,10 @@ private struct TabOverviewCardItem: View {
         withAnimation(.easeOut(duration: 0.17)) {
             dragY = -(faceHeight * 0.45 + 120)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+        dismissCommitTask?.cancel()
+        dismissCommitTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.14))
+            guard !Task.isCancelled else { return }
             onCommitClose()
         }
     }

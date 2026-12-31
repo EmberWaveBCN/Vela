@@ -16,6 +16,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 public enum WallsFlowWallpaperKind: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -439,16 +440,30 @@ public final class WallsFlowStore {
     private static let storageKey = "org.vela.browser.mac.wallsflow.preferences"
 
     public var preferences: WallsFlowPreferences {
-        didSet { persist() }
+        didSet { schedulePersist() }
     }
 
     public private(set) var mediaRevision: Int = 0
     public private(set) var accumulationResetToken: Int = 0
     public var lastImportError: String? = nil
 
-    private let defaults: UserDefaults
-    private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let encoder = JSONEncoder()
+    @ObservationIgnored private let decoder = JSONDecoder()
+    @ObservationIgnored private var persistTask: Task<Void, Never>?
+    @ObservationIgnored private var lifecycleObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var cachedCustomVideoURL: URL? = nil
+    @ObservationIgnored private var cachedCustomImageURL: URL? = nil
+
+    private static let isRunningUnitTests =
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
+    private static let cachedMediaDirectory: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("Vela/WallsFlow", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -458,11 +473,72 @@ public final class WallsFlowStore {
         } else {
             self.preferences = WallsFlowPreferences()
         }
+        refreshResolvedMediaURLs()
+
+        if !Self.isRunningUnitTests {
+            let center = NotificationCenter.default
+            let flushNames: [Notification.Name] = [
+                UIApplication.willResignActiveNotification,
+                UIApplication.didEnterBackgroundNotification,
+                UIApplication.willTerminateNotification
+            ]
+            for name in flushNames {
+                let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.flushPersistence()
+                    }
+                }
+                lifecycleObservers.append(token)
+            }
+        }
     }
 
-    private func persist() {
+    deinit {
+        for token in lifecycleObservers {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+
+    private func schedulePersist() {
+        if Self.isRunningUnitTests {
+            persistNow()
+            return
+        }
+        persistTask?.cancel()
+        persistTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.persistTask = nil
+            self.persistNow()
+        }
+    }
+
+    public func flushPersistence() {
+        guard persistTask != nil else { return }
+        persistTask?.cancel()
+        persistTask = nil
+        persistNow()
+    }
+
+    private func persistNow() {
         if let data = try? encoder.encode(preferences) {
             defaults.set(data, forKey: Self.storageKey)
+        }
+    }
+
+    private func refreshResolvedMediaURLs() {
+        let dir = Self.cachedMediaDirectory
+        if let videoName = preferences.customVideoFilename {
+            let url = dir.appendingPathComponent(videoName)
+            cachedCustomVideoURL = FileManager.default.fileExists(atPath: url.path) ? url : nil
+        } else {
+            cachedCustomVideoURL = nil
+        }
+        if let imageName = preferences.customImageFilename {
+            let url = dir.appendingPathComponent(imageName)
+            cachedCustomImageURL = FileManager.default.fileExists(atPath: url.path) ? url : nil
+        } else {
+            cachedCustomImageURL = nil
         }
     }
 
@@ -483,22 +559,15 @@ public final class WallsFlowStore {
     }
 
     public static var mediaDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let dir = base.appendingPathComponent("Vela/WallsFlow", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        cachedMediaDirectory
     }
 
     public var customVideoURL: URL? {
-        guard let name = preferences.customVideoFilename else { return nil }
-        let url = Self.mediaDirectory.appendingPathComponent(name)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        cachedCustomVideoURL
     }
 
     public var customImageURL: URL? {
-        guard let name = preferences.customImageFilename else { return nil }
-        let url = Self.mediaDirectory.appendingPathComponent(name)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        cachedCustomImageURL
     }
 
     public func removeCustomVideo() {
@@ -506,6 +575,7 @@ public final class WallsFlowStore {
             try? FileManager.default.removeItem(at: Self.mediaDirectory.appendingPathComponent(old))
         }
         preferences.customVideoFilename = nil
+        cachedCustomVideoURL = nil
         if preferences.wallpaper == .customVideo {
             preferences.wallpaper = .mistyForest
         }
@@ -517,6 +587,7 @@ public final class WallsFlowStore {
             try? FileManager.default.removeItem(at: Self.mediaDirectory.appendingPathComponent(old))
         }
         preferences.customImageFilename = nil
+        cachedCustomImageURL = nil
         if preferences.wallpaper == .customImage {
             preferences.wallpaper = .mistyForest
         }
@@ -568,6 +639,7 @@ public final class WallsFlowStore {
                 preferences.customImageFilename = targetName
                 preferences.wallpaper = .customImage
             }
+            refreshResolvedMediaURLs()
             mediaRevision &+= 1
         } catch {
             lastImportError = "导入壁纸失败：\(error.localizedDescription)"
@@ -589,6 +661,7 @@ public final class WallsFlowStore {
             }
             preferences.customImageFilename = targetName
             preferences.wallpaper = .customImage
+            refreshResolvedMediaURLs()
             mediaRevision &+= 1
         } catch {
             lastImportError = "保存相册图片失败：\(error.localizedDescription)"

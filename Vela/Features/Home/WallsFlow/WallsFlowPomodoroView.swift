@@ -61,6 +61,7 @@ public final class WallsFlowFocusTimer {
 
     @ObservationIgnored private var tickTask: Task<Void, Never>?
     @ObservationIgnored private var sessionStartDate: Date?
+    @ObservationIgnored private var targetEndDate: Date?
 
     public var progress: Double {
         guard totalSeconds > 0 else { return 0 }
@@ -113,13 +114,19 @@ public final class WallsFlowFocusTimer {
         if sessionStartDate == nil {
             sessionStartDate = Date()
         }
+        targetEndDate = Date().addingTimeInterval(TimeInterval(remainingSeconds))
         isRunning = true
         tickTask?.cancel()
         tickTask = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled, self.isRunning {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, self.isRunning else { break }
-                if self.remainingSeconds > 0 {
+                if let end = self.targetEndDate {
+                    let next = max(0, Int(ceil(end.timeIntervalSinceNow)))
+                    if next != self.remainingSeconds {
+                        self.remainingSeconds = next
+                    }
+                } else if self.remainingSeconds > 0 {
                     self.remainingSeconds -= 1
                 }
                 if self.remainingSeconds == 0 {
@@ -131,7 +138,11 @@ public final class WallsFlowFocusTimer {
     }
 
     public func pause() {
+        if let end = targetEndDate, isRunning {
+            remainingSeconds = max(0, Int(ceil(end.timeIntervalSinceNow)))
+        }
         isRunning = false
+        targetEndDate = nil
         tickTask?.cancel()
         tickTask = nil
     }
@@ -140,6 +151,7 @@ public final class WallsFlowFocusTimer {
         pause()
         remainingSeconds = totalSeconds
         sessionStartDate = nil
+        targetEndDate = nil
     }
 
     /// Saves the current session to study history (used both on natural 00:00

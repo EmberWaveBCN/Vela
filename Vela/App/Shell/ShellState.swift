@@ -70,7 +70,7 @@ final class ShellState {
     /// asking the environment for the private or regular library asynchronously
     /// and recording the privacy generation at that moment. The shell owns that
     /// sequence, so it supplies it here once, in `onAppear`.
-    var onBookshelfRequested: (() -> Void)?
+    @ObservationIgnored var onBookshelfRequested: (() -> Void)?
 
     // MARK: - Notices
 
@@ -93,7 +93,7 @@ final class ShellState {
     /// the floating live download banner, so a new download event re-shows it.
     var dismissedDownloadBannerToken: Int = -1
     /// Auto-dismiss timer for the completed download banner.
-    var downloadBannerAutoDismissTask: Task<Void, Never>?
+    @ObservationIgnored var downloadBannerAutoDismissTask: Task<Void, Never>?
 
     // MARK: - Tab overview
 
@@ -144,7 +144,7 @@ final class ShellState {
 
     var findQuery = ""
     /// The debounce behind the find field. Typing is what runs the search.
-    var findDebounceTask: Task<Void, Never>?
+    @ObservationIgnored var findDebounceTask: Task<Void, Never>?
 
     // MARK: - iPad drawer
 

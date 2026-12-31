@@ -906,6 +906,7 @@ extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
         var apply=function(){
           if(!document.documentElement) return false;
           var style=document.getElementById('\(BrowserWebCoordinator.manualHideStyleIdentifier)');
+          if(!css){ if(style){style.textContent='';} return true; }
           if(!style){style=document.createElement('style');style.id='\(BrowserWebCoordinator.manualHideStyleIdentifier)';document.documentElement.appendChild(style);}
           style.textContent=css;return true;
         };
@@ -937,11 +938,46 @@ extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
     /// page being loaded, not to the URL the web view happened to have when it
     /// was built.
     @MainActor
+    private func clearPerNavigationScriptState(
+        for tabId: String,
+        controller: WKUserContentController
+    ) {
+        let prefix = tabId + "|"
+        manualHideFrames = manualHideFrames.filter { !$0.key.hasPrefix(prefix) }
+        var removedWorlds: [String] = []
+        for (key, world) in userScriptWorlds where key.hasPrefix(prefix) {
+            userScriptWorlds.removeValue(forKey: key)
+            userScriptVersions.removeValue(forKey: key)
+            removedWorlds.append(world)
+        }
+        // Only unregister a world's handler once no other tab (e.g. an adopted
+        // popup sharing the opener's controller) still references that world.
+        let stillReferenced = Set(userScriptWorlds.values)
+        for world in removedWorlds where !stillReferenced.contains(world) {
+            controller.removeScriptMessageHandler(
+                forName: UserScriptInjector.messageHandlerName,
+                contentWorld: .world(name: world)
+            )
+        }
+        for (key, task) in userScriptXHRTasks where key.hasPrefix(prefix) {
+            task.cancel()
+            userScriptXHRTasks.removeValue(forKey: key)
+        }
+        overlays.userScriptRuntimeErrors = overlays.userScriptRuntimeErrors.filter { !$0.key.hasPrefix(prefix) }
+        userScriptCommandFrames = userScriptCommandFrames.filter { !$0.key.hasPrefix(prefix) }
+        userScriptFrames = userScriptFrames.filter { !$0.key.hasPrefix(prefix) }
+    }
+
+    @MainActor
     private func attachPageScripts(
         to controller: WKUserContentController,
         tab: BrowserTabState,
         url: URL?
     ) {
+        // Always clean up previous navigation's worlds, handlers, and XHR tasks
+        // first — including when transitioning onto a high-performance site.
+        clearPerNavigationScriptState(for: tab.id, controller: controller)
+
         let isHighPerf = settings.isHighPerformanceSite(host: url?.host)
 
         // Document-start scripts. Order matters: the history bridge has to be in
@@ -1017,7 +1053,6 @@ extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
         // hidden immediately. Frames only need it when manual rules exist at
         // all. The default empty rule set otherwise causes a native round trip
         // and a JavaScript evaluation for every iframe on every page.
-        manualHideFrames = manualHideFrames.filter { !$0.key.hasPrefix(tab.id + "|") }
         let manualMainFrameOnly = settings.manualElementHide.sites.allSatisfy { $0.rules.isEmpty }
         controller.addUserScript(
             manualMainFrameOnly ? Self.manualHideMainFrameScript : Self.manualHideAllFramesScript
@@ -1026,20 +1061,6 @@ extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
         if overlays.isElementPickerArmed {
             controller.addUserScript(Self.elementPickerUserScript)
         }
-
-        for (key, world) in userScriptWorlds where key.hasPrefix(tab.id + "|") {
-            controller.removeScriptMessageHandler(forName: UserScriptInjector.messageHandlerName,
-                                                   contentWorld: .world(name: world))
-            userScriptWorlds.removeValue(forKey: key)
-            userScriptVersions.removeValue(forKey: key)
-        }
-        for (key, task) in userScriptXHRTasks where key.hasPrefix(tab.id + "|") {
-            task.cancel()
-            userScriptXHRTasks.removeValue(forKey: key)
-        }
-        overlays.userScriptRuntimeErrors = overlays.userScriptRuntimeErrors.filter { !$0.key.hasPrefix(tab.id + "|") }
-        userScriptCommandFrames = userScriptCommandFrames.filter { !$0.key.hasPrefix(tab.id + "|") }
-        userScriptFrames = userScriptFrames.filter { !$0.key.hasPrefix(tab.id + "|") }
         // User scripts belong to this page, so the match is recomputed here,
         // for this URL, on every navigation. The one absolute exception is a
         // sign-in page: a user script that reads the DOM there reads a
@@ -1056,7 +1077,16 @@ extension BrowserWebCoordinator: BrowserWebViewConfigurationProviding {
                 cachedEnabledScripts = loaded
                 installed = loaded
             }
-            let injectable = installed.filter(UserScriptInjector.hasCompleteDependencies).sorted { lhs, rhs in
+            // Pre-filter `@noframes` scripts against the top-frame URL so
+            // non-matching scripts never allocate a WKContentWorld, register a
+            // message handler, or fire an authorize IPC round-trip.
+            let injectable = installed.filter { script in
+                guard UserScriptInjector.hasCompleteDependencies(script) else { return false }
+                if script.noframes {
+                    return UserScriptMatcher.matches(script, url: pageURL)
+                }
+                return true
+            }.sorted { lhs, rhs in
                 if lhs.createdAt == rhs.createdAt { return lhs.id < rhs.id }
                 return lhs.createdAt < rhs.createdAt
             }

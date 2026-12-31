@@ -1352,7 +1352,17 @@ private struct WelcomeStageView: View {
         return 1
     }
 
+    private static let croppedImageCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 24
+        return cache
+    }()
+
     private func croppedImage(_ page: Page) -> UIImage? {
+        let key = "\(page.name)|\(page.horizontalCrop.lowerBound)|\(page.horizontalCrop.upperBound)|\(page.top)|\(page.height)" as NSString
+        if let cached = Self.croppedImageCache.object(forKey: key) {
+            return cached
+        }
         guard let image = UIImage(named: page.name), let cg = image.cgImage else { return nil }
         let fullW = CGFloat(cg.width)
         let fullH = CGFloat(cg.height)
@@ -1362,7 +1372,13 @@ private struct WelcomeStageView: View {
             width: fullW * (page.horizontalCrop.upperBound - page.horizontalCrop.lowerBound),
             height: fullH * page.height
         ).integral.intersection(CGRect(x: 0, y: 0, width: fullW, height: fullH))
-        guard !crop.isEmpty, let sliced = cg.cropping(to: crop) else { return image }
-        return UIImage(cgImage: sliced, scale: image.scale, orientation: image.imageOrientation)
+        let result: UIImage
+        if !crop.isEmpty, let sliced = cg.cropping(to: crop) {
+            result = UIImage(cgImage: sliced, scale: image.scale, orientation: image.imageOrientation)
+        } else {
+            result = image
+        }
+        Self.croppedImageCache.setObject(result, forKey: key)
+        return result
     }
 }

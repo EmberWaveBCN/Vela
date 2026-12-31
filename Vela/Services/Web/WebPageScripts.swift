@@ -276,13 +276,22 @@ public enum WebPageScripts {
         }
       }
 
+      var resizeTimer = null;
+      function scheduleResizeReport() {
+        if (resizeTimer !== null) { window.clearTimeout(resizeTimer); }
+        resizeTimer = window.setTimeout(function () {
+          resizeTimer = null;
+          report();
+        }, 150);
+      }
+
       report();
       // Lazy images, web fonts and framework-rendered shells can hand the page
       // its real background after the document-end pass.
       window.setTimeout(report, 350);
       window.setTimeout(report, 1200);
       window.addEventListener('pageshow', report);
-      window.addEventListener('resize', report);
+      window.addEventListener('resize', scheduleResizeReport, { passive: true });
       try {
         var scheme = window.matchMedia('(prefers-color-scheme: dark)');
         if (scheme && scheme.addEventListener) {
@@ -677,12 +686,13 @@ public enum WebPageScripts {
       }, true);
 
       try {
+        \(markNativeHelper)
         var origClick = HTMLAnchorElement.prototype.click;
         if (typeof origClick === 'function') {
-          HTMLAnchorElement.prototype.click = function () {
+          velaInstall(HTMLAnchorElement.prototype, 'click', velaNative(function () {
             if (tryBridgeBlobAnchor(this)) { return; }
             return origClick.apply(this, arguments);
-          };
+          }, 'click'));
         }
       } catch (_e) {}
     })();

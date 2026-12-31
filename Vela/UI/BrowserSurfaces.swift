@@ -90,6 +90,7 @@ struct BrowserListSurface: ViewModifier {
     @Environment(\.browserPalette) private var palette
     @Environment(\.browserBackgroundStyle) private var backgroundStyle
     @Environment(\.browserReduceTransparency) private var reduceTransparency
+    @Environment(\.isInsideAmbientSheet) private var isInsideAmbientSheet
 
     /// Whether the rows get a card fill of their own. Off for a plain list,
     /// where cards-in-a-list would be a third level of nesting.
@@ -108,7 +109,9 @@ struct BrowserListSurface: ViewModifier {
                 Group {
                     if usesAmbientBackdrop {
                         ZStack {
-                            AmbientBackgroundView()
+                            if !isInsideAmbientSheet {
+                                AmbientBackgroundView()
+                            }
                             palette.chromeBackground.opacity(colorScheme == .dark ? 0.42 : 0.34)
                         }
                     } else if colorScheme == .light {
@@ -152,6 +155,7 @@ struct SettingsListStyle: ViewModifier {
     @Environment(\.browserBackgroundStyle) private var backgroundStyle
     @Environment(\.browserReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isInsideAmbientSheet) private var isInsideAmbientSheet
 
     func body(content: Content) -> some View {
         let usesAmbientBackdrop = backgroundStyle.usesAmbient && !reduceTransparency
@@ -163,7 +167,9 @@ struct SettingsListStyle: ViewModifier {
                 Group {
                     if usesAmbientBackdrop {
                         ZStack {
-                            AmbientBackgroundView()
+                            if !isInsideAmbientSheet {
+                                AmbientBackgroundView()
+                            }
                             palette.chromeBackground.opacity(colorScheme == .dark ? 0.50 : 0.36)
                         }
                     } else {

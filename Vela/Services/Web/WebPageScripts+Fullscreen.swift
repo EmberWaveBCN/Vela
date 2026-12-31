@@ -90,11 +90,13 @@ extension WebPageScripts {
         return best;
       }
 
+      \(markNativeHelper)
+
       function patch(name, returnsPromise) {
         var original = Element.prototype[name];
         if (typeof original !== 'function') { return; }
 
-        Element.prototype[name] = function () {
+        velaInstall(Element.prototype, name, velaNative(function () {
           if (document.fullscreenEnabled !== false && this instanceof Element) {
             var video = findVideo(this);
             if (video && video.webkitSupportsFullscreen !== false &&
@@ -109,7 +111,7 @@ extension WebPageScripts {
             }
           }
           return original.apply(this, arguments);
-        };
+        }, name));
       }
 
       patch('requestFullscreen', true);
@@ -139,18 +141,18 @@ extension WebPageScripts {
         var videoProto = window.HTMLVideoElement && HTMLVideoElement.prototype;
         if (videoProto && typeof videoProto.webkitEnterFullscreen === 'function') {
           var nativeEnterFullscreen = videoProto.webkitEnterFullscreen;
-          videoProto.webkitEnterFullscreen = function () {
+          velaInstall(videoProto, 'webkitEnterFullscreen', velaNative(function () {
             return openNative(this, nativeEnterFullscreen, arguments);
-          };
+          }, 'webkitEnterFullscreen'));
         }
         if (videoProto && typeof videoProto.webkitSetPresentationMode === 'function') {
           var nativeSetPresentationMode = videoProto.webkitSetPresentationMode;
-          videoProto.webkitSetPresentationMode = function (mode) {
+          velaInstall(videoProto, 'webkitSetPresentationMode', velaNative(function (mode) {
             if (String(mode) === 'fullscreen') {
               return openNative(this, nativeSetPresentationMode, arguments);
             }
             return nativeSetPresentationMode.apply(this, arguments);
-          };
+          }, 'webkitSetPresentationMode'));
         }
       } catch (error) {
       }
@@ -680,7 +682,7 @@ extension WebPageScripts {
               return;
             }
             syncCaptions(video, mode);
-          }, 500);
+          }, 1200);
         }
         syncCaptions(video, filmMode(video) || 'native');
       }

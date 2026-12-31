@@ -15,12 +15,43 @@ public final class ContentBlocker {
     public private(set) var lastError: String?
     public private(set) var loadedAt: Date?
     public var onChange: (() -> Void)?
+    private var changeObservers: [UUID: () -> Void] = [:]
     private let settings: SettingsService
     private let store: WKContentRuleListStore
     private let cacheDirectory: URL
     private let injectedSession: URLSession?
     private var compiledList: WKContentRuleList?
     private var hasRestoredCache = false
+
+    private static let verifiedSourceDigestPrefix = "org.vela.browser.content-blocker.verified-digest."
+
+    private static let builtInSourcesDigest: String = {
+        let joined = AdBlockBuiltInRules.filterLists
+            .sorted { $0.key < $1.key }
+            .map { $0.key + ":" + Self.hash(Data($0.value.utf8)) }
+            .joined(separator: "|")
+        return Self.hash(Data(joined.utf8))
+    }()
+
+    /// Registers an observer notified whenever ad-block or tracking rules
+    /// change. Supports multiple open iPad/Mac windows without clobbering.
+    @discardableResult
+    public func addObserver(_ handler: @escaping () -> Void) -> UUID {
+        let token = UUID()
+        changeObservers[token] = handler
+        return token
+    }
+
+    public func removeObserver(_ token: UUID) {
+        changeObservers.removeValue(forKey: token)
+    }
+
+    private func notifyChange() {
+        onChange?()
+        for observer in changeObservers.values {
+            observer()
+        }
+    }
 
     // MARK: Tracking protection state
 
@@ -110,7 +141,7 @@ public final class ContentBlocker {
             trackingRuleCount = 0
             trackingLevelInForce = .off
             trackingError = nil
-            if changed { onChange?() }
+            if changed { notifyChange() }
             removeStaleTrackingLists(keeping: nil)
             return
         }
@@ -154,7 +185,7 @@ public final class ContentBlocker {
             trackingRuleCount = prepared.ruleCount
             trackingLevelInForce = level
             trackingError = nil
-            onChange?()
+            notifyChange()
             removeStaleTrackingLists(keeping: id)
         } catch {
             trackingError = error.localizedDescription
@@ -179,13 +210,58 @@ public final class ContentBlocker {
         isCompiling = true
         Task { [weak self] in
             guard let self else { return }
-            _ = await self.publish(self.settings.contentBlocker)
+            await self.restoreCache()
+            let current = self.settings.contentBlocker
+            let canSkipRecompile: Bool
+            if let list = self.compiledList,
+               let expectedDigest = self.fastSourceDigest(for: current),
+               self.savedVerifiedDigest(for: list.identifier) == expectedDigest {
+                canSkipRecompile = true
+            } else {
+                canSkipRecompile = false
+            }
+            if !canSkipRecompile {
+                _ = await self.publish(current)
+            }
             self.isCompiling = false
             let stale = (self.settings.contentBlocker.subscriptions ?? []).contains {
                 $0.enabled && ($0.lastSuccess.map { Date().timeIntervalSince($0) > 86_400 } ?? true)
             }
             if stale { await self.refreshSubscriptions() }
         }
+    }
+
+    /// Computes a sub-millisecond fingerprint of the active rule inputs so cold
+    /// launch can skip full rule compilation, 45 MB JSON encoding, and hidden
+    /// WKWebView CSS validation when the compiled `WKContentRuleList` cache
+    /// already matches the exact same built-in, subscription, and custom inputs.
+    private func fastSourceDigest(for proposed: ContentBlockerSettings) -> String? {
+        let disabled = Set(proposed.disabledBuiltIns ?? []).sorted().joined(separator: ",")
+        let enabledSubs = (proposed.subscriptions ?? []).filter(\.enabled)
+        var subTokens: [String] = []
+        subTokens.reserveCapacity(enabledSubs.count)
+        for source in enabledSubs {
+            guard let hash = source.cacheHash else { return nil }
+            let fileURL = cacheURL(hash)
+            guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+            subTokens.append("\(source.resolvedURL ?? source.url):\(hash)")
+        }
+        let custom = proposed.customRules ?? ""
+        let payload = "v2|\(Self.builtInSourcesDigest)|d=\(disabled)|s=\(subTokens.joined(separator: ";"))|c=\(Self.hash(Data(custom.utf8)))"
+        return Self.hash(Data(payload.utf8))
+    }
+
+    private func verifiedDigestStorageKey(for identifier: String) -> String {
+        Self.verifiedSourceDigestPrefix + Self.hash(Data((cacheDirectory.path + "|" + identifier).utf8))
+    }
+
+    private func savedVerifiedDigest(for identifier: String) -> String? {
+        UserDefaults.standard.string(forKey: verifiedDigestStorageKey(for: identifier))
+    }
+
+    private func saveVerifiedDigest(_ digest: String?, for identifier: String) {
+        guard let digest else { return }
+        UserDefaults.standard.set(digest, forKey: verifiedDigestStorageKey(for: identifier))
     }
 
     /// Navigation can await this before its first request, including cold start.
@@ -368,7 +444,7 @@ public final class ContentBlocker {
             hiddenRuleCount = snapshot.hiddenCount; skippedRuleCount = snapshot.skippedCount
             loadedAt = snapshot.createdAt
         }
-        onChange?()
+        notifyChange()
     }
 
     private func publish(_ proposed: ContentBlockerSettings) async -> Bool {
@@ -456,7 +532,8 @@ public final class ContentBlocker {
             compiledList = list; isReady = true
             ruleCount = prepared.compiled.rules.count; hiddenRuleCount = hidden
             skippedRuleCount = snapshot.skippedCount; loadedAt = snapshot.createdAt
-            lastError = nil; onChange?()
+            saveVerifiedDigest(fastSourceDigest(for: committed), for: id)
+            lastError = nil; notifyChange()
             await pruneCaches()
             return true
         } catch {
@@ -491,5 +568,5 @@ public final class ContentBlocker {
         }
     }
 
-    public func noteSettingsChanged() { onChange?() }
+    public func noteSettingsChanged() { notifyChange() }
 }

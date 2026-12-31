@@ -22,17 +22,24 @@ extension WebPageScripts {
                 meta.__velaOriginalViewport = meta.getAttribute('content') || '';
               }
               if (\(flag)) {
-                var content = meta.__velaOriginalViewport || 'width=device-width, initial-scale=1';
-                content = content
-                  .replace(/\\s*user-scalable\\s*=\\s*no/ig, '')
-                  .replace(/\\s*maximum-scale\\s*=\\s*[0-9.]+/ig, '')
-                  .replace(/\\s*minimum-scale\\s*=\\s*[0-9.]+/ig, '');
+                var base = meta.__velaDesktopViewportApplied
+                  ? (meta.__velaDesktopViewportContent || meta.getAttribute('content') || '')
+                  : (meta.__velaOriginalViewport || 'width=device-width, initial-scale=1');
+                var content = base
+                  .replace(/\\s*,?\\s*user-scalable\\s*=\\s*no/ig, '')
+                  .replace(/\\s*,?\\s*maximum-scale\\s*=\\s*[0-9.]+/ig, '')
+                  .replace(/\\s*,?\\s*minimum-scale\\s*=\\s*[0-9.]+/ig, '');
                 if (content.indexOf('user-scalable=yes') < 0) {
                   content += ', user-scalable=yes, maximum-scale=3, minimum-scale=0.5';
+                } else if (content.indexOf('maximum-scale=') < 0) {
+                  content += ', maximum-scale=3, minimum-scale=0.5';
                 }
                 meta.setAttribute('content', content);
               } else {
-                meta.setAttribute('content', meta.__velaOriginalViewport || '');
+                var restored = meta.__velaDesktopViewportApplied
+                  ? (meta.__velaDesktopViewportContent || meta.__velaOriginalViewport || '')
+                  : (meta.__velaOriginalViewport || '');
+                meta.setAttribute('content', restored);
               }
             }
           } catch (_error) {
@@ -82,10 +89,10 @@ extension WebPageScripts {
             var meta = metas[i];
             var content = meta.getAttribute('content') || '';
             if (!/width\\s*=\\s*device-width/i.test(content)) { continue; }
-            meta.setAttribute(
-              'content',
-              'width=' + target + ', initial-scale=' + scale + ', user-scalable=yes'
-            );
+            var desktopContent = 'width=' + target + ', initial-scale=' + scale + ', user-scalable=yes';
+            meta.__velaDesktopViewportApplied = true;
+            meta.__velaDesktopViewportContent = desktopContent;
+            meta.setAttribute('content', desktopContent);
           }
         } catch (_error) {}
       }

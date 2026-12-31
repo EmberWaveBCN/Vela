@@ -109,7 +109,11 @@ public final class HistoryService {
                 fromVisitId: previousVisitId,
                 visitId: visitId
             )
-            NotificationCenter.default.post(name: .velaSyncLocalDataChanged, object: nil)
+            NotificationCenter.default.post(
+                name: .velaSyncLocalDataChanged,
+                object: nil,
+                userInfo: ["priority": "low"]
+            )
         }
         // The published lists are deliberately not refreshed here. This runs
         // on every page load, and re-querying the day groups each time would

@@ -197,6 +197,7 @@ private final class WallsFlowGlyphContourCache: @unchecked Sendable {
 
     private let lock = NSLock()
     private var cache: [String: [CGFloat?]] = [:]
+    private var fontCache: [Int: UIFont] = [:]
 
     func contour(for text: String, fontSize: CGFloat, samples: Int) -> [CGFloat?] {
         let clampedSamples = max(24, min(160, samples))
@@ -213,7 +214,7 @@ private final class WallsFlowGlyphContourCache: @unchecked Sendable {
         let result = computeContour(for: text, fontSize: fontSize, samples: clampedSamples)
 
         lock.lock()
-        if cache.count > 48 {
+        if cache.count >= 144 {
             cache.removeAll(keepingCapacity: true)
         }
         cache[key] = result
@@ -222,8 +223,14 @@ private final class WallsFlowGlyphContourCache: @unchecked Sendable {
         return result
     }
 
-    private func computeContour(for text: String, fontSize: CGFloat, samples: Int) -> [CGFloat?] {
-        guard !text.isEmpty else { return Array(repeating: nil, count: samples) }
+    private func cachedRoundedMonoFont(size fontSize: CGFloat) -> UIFont {
+        let key = Int(fontSize.rounded())
+        lock.lock()
+        if let existing = fontCache[key] {
+            lock.unlock()
+            return existing
+        }
+        lock.unlock()
 
         let baseFont = UIFont.systemFont(ofSize: fontSize, weight: .bold)
         let roundedDesc = baseFont.fontDescriptor.withDesign(.rounded) ?? baseFont.fontDescriptor
@@ -233,6 +240,17 @@ private final class WallsFlowGlyphContourCache: @unchecked Sendable {
         ]
         let finalDesc = roundedDesc.addingAttributes([.featureSettings: [monoFeature]])
         let uiFont = UIFont(descriptor: finalDesc, size: fontSize)
+
+        lock.lock()
+        fontCache[key] = uiFont
+        lock.unlock()
+        return uiFont
+    }
+
+    private func computeContour(for text: String, fontSize: CGFloat, samples: Int) -> [CGFloat?] {
+        guard !text.isEmpty else { return Array(repeating: nil, count: samples) }
+
+        let uiFont = cachedRoundedMonoFont(size: fontSize)
 
         let attr = NSMutableAttributedString(
             string: text,
@@ -2005,11 +2023,17 @@ struct WallsFlowPhysicsOverlay: View {
         path.addLine(to: CGPoint(x: size.width, y: size.height + 3))
         path.closeSubpath()
 
-        // 1. Soft atmospheric halo behind snow ridge for fluffy softness
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 3.2))
-            layer.fill(path, with: .color(Color.white.opacity(isLightTheme ? 0.32 : 0.26)))
-        }
+        // 1. Soft atmospheric powder halo via dual feathered strokes (zero offscreen GPU blur pass)
+        ctx.stroke(
+            path,
+            with: .color(Color.white.opacity(isLightTheme ? 0.24 : 0.20)),
+            style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round)
+        )
+        ctx.stroke(
+            path,
+            with: .color(Color.white.opacity(isLightTheme ? 0.36 : 0.30)),
+            style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
+        )
 
         // 2. Multi-stop fluffy snow body (crisp sunlit top -> cool sky-blue subsurface depth)
         let peakH = max(14, drift.max() ?? 14)
@@ -2113,11 +2137,12 @@ struct WallsFlowPhysicsOverlay: View {
             let minTopY = seg.map { $0.baseY - $0.h }.min() ?? first.baseY
             let maxBaseY = seg.map(\.baseY).max() ?? first.baseY
 
-            // Soft outer powder feather
-            ctx.drawLayer { layer in
-                layer.addFilter(.blur(radius: 1.6))
-                layer.fill(path, with: .color(Color.white.opacity(0.35)))
-            }
+            // Soft outer powder feather without per-segment offscreen GPU blur passes
+            ctx.stroke(
+                path,
+                with: .color(Color.white.opacity(0.28)),
+                style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round)
+            )
 
             // Rich volumetric snow fill
             ctx.fill(

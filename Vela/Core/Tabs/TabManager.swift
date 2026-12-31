@@ -66,7 +66,10 @@ public final class TabManager {
     /// enough that a normal session across tab-heavy sites keeps its
     /// history, and low enough that a parked session does not accumulate
     /// pages the system will tax.
-    public static let maximumLiveWebViews = 8
+    public static var maximumLiveWebViews: Int {
+        let idiom = UIDevice.current.userInterfaceIdiom
+        return (idiom == .pad || idiom == .mac) ? 12 : 8
+    }
 
     /// also caps.
     public static let recentlyClosedLimit = 25
@@ -77,6 +80,9 @@ public final class TabManager {
 
     /// Live web views, keyed by tab id. A tab absent from this map is `cold`.
     private var webViews: [String: WKWebView] = [:]
+    /// Tabs awaiting deferred 240ms WebView destruction after animated close,
+    /// excluded from live-cap pressure so healthy tabs are never evicted early.
+    private var pendingDestroyTabIds: Set<String> = []
     /// The appearance every new web view starts in, until the shell applies a
     /// newer one. Set through `applyAppearanceToAllWebViews`.
     private var appearanceStyle: UIUserInterfaceStyle = .unspecified
@@ -796,8 +802,11 @@ public final class TabManager {
             // Keep the animation frame budget free of synchronous SQLite I/O and
             // WKWebView teardown/cold-start creation; commit them right after
             // the card-removal spring settles.
+            pendingDestroyTabIds.insert(id)
+            activationOrder.removeAll { $0 == id }
             if let nextActiveId {
                 activeTabId = nextActiveId
+                touchActivationOrder(nextActiveId)
             }
             let record = closedRecordToPersist
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
@@ -808,6 +817,7 @@ public final class TabManager {
                         try? repo?.recordClosed(record)
                     }
                 }
+                self.pendingDestroyTabIds.remove(id)
                 self.destroyWebView(for: id)
                 self.schedulePersistSession()
             }
@@ -1207,6 +1217,8 @@ public final class TabManager {
     }
 
     private func destroyWebView(for tabId: String) {
+        pendingDestroyTabIds.remove(tabId)
+        activationOrder.removeAll { $0 == tabId }
         guard let webView = webViews[tabId] else { return }
         webView.stopLoading()
         detachDelegates(from: webView)
@@ -1216,7 +1228,6 @@ public final class TabManager {
             tab.isLoading = false
         }
         webViews.removeValue(forKey: tabId)
-        activationOrder.removeAll { $0 == tabId }
     }
 
     /// Severs every link from a web view the manager is letting go.
@@ -1249,13 +1260,18 @@ public final class TabManager {
     /// entries with nothing to release — and crediting one of those as a freed
     /// web view is what let the pool stay over the cap.
     private func enforceLiveWebViewCap(keepingTabId: String? = nil) {
-        guard webViews.count > Self.maximumLiveWebViews else { return }
+        let activeLiveCount = webViews.keys.reduce(into: 0) { count, tabId in
+            if !pendingDestroyTabIds.contains(tabId) { count += 1 }
+        }
+        guard activeLiveCount > Self.maximumLiveWebViews else { return }
 
-        let candidates = activationOrder.filter { $0 != activeTabId && $0 != keepingTabId }
+        let candidates = activationOrder.filter {
+            $0 != activeTabId && $0 != keepingTabId && !pendingDestroyTabIds.contains($0)
+        }
         let orderedVictims = candidates.filter { tab(id: $0)?.pinned != true }
             + candidates.filter { tab(id: $0)?.pinned == true }
 
-        var excess = webViews.count - Self.maximumLiveWebViews
+        var excess = activeLiveCount - Self.maximumLiveWebViews
         for victim in orderedVictims {
             guard excess > 0 else { return }
             if discardWebView(for: victim) {

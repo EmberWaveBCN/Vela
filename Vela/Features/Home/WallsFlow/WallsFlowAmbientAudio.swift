@@ -161,11 +161,15 @@ public final class WallsFlowAmbientAudio {
     @ObservationIgnored private var downloadTasks: [WallsFlowSoundChannel: Task<Void, Never>] = [:]
     @ObservationIgnored private let defaults: UserDefaults
 
-    public static var soundsDirectory: URL {
+    private static let cachedSoundsDirectory: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("Vela/WallsFlow/Sounds", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
+    }()
+
+    public static var soundsDirectory: URL {
+        cachedSoundsDirectory
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -222,6 +226,7 @@ public final class WallsFlowAmbientAudio {
             stopChannelPlayer(channel)
             if !hasActiveVolume {
                 isPlaying = false
+                deactivateAudioSession()
             }
         } else {
             // Turn on this channel and start playback immediately
@@ -287,6 +292,7 @@ public final class WallsFlowAmbientAudio {
             stopChannelPlayer(channel)
             if !hasActiveVolume {
                 isPlaying = false
+                deactivateAudioSession()
             }
             return
         }
@@ -368,6 +374,7 @@ public final class WallsFlowAmbientAudio {
         }
         players.removeAll()
         isPlaying = false
+        deactivateAudioSession()
     }
 
     public func importCustomAudio(from sourceURL: URL) {
@@ -462,6 +469,13 @@ public final class WallsFlowAmbientAudio {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? session.setActive(true)
+        #endif
+    }
+
+    private func deactivateAudioSession() {
+        #if !targetEnvironment(macCatalyst)
+        guard players.isEmpty else { return }
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
         #endif
     }
 

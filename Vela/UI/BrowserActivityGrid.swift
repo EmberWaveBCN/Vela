@@ -89,6 +89,37 @@ struct BrowserActivityGrid: View {
         return blue.opacity([0, 0.28, 0.48, 0.72, 1][level])
     }
 
+    private struct GridCellMeta {
+        let count: Int
+        let phase: Int
+        let label: String
+    }
+
+    private func buildCells(columnCount: Int) -> [GridCellMeta] {
+        let today = calendar.startOfDay(for: Date())
+        let total = columnCount * Self.rows
+        var list: [GridCellMeta] = []
+        list.reserveCapacity(total)
+        for index in 0..<total {
+            let offset = index - (total - 1)
+            let date = calendar.date(byAdding: .day, value: offset, to: today)!
+            let count = days[String(Int(date.timeIntervalSince1970))] ?? 0
+            let phase = -offset % 17
+            let label = "\(date.formatted(date: .abbreviated, time: .omitted))，活跃 \(count) 次"
+            list.append(GridCellMeta(count: count, phase: phase, label: label))
+        }
+        return list
+    }
+
+    @State private var cachedCells: [GridCellMeta] = []
+    @State private var cachedColumns: Int = 0
+
+    private func refreshCellCache() {
+        let columnCount = columns
+        cachedColumns = columnCount
+        cachedCells = buildCells(columnCount: columnCount)
+    }
+
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !animates || days.isEmpty)) { context in
             grid(at: animates ? context.date : nil)
@@ -100,7 +131,14 @@ struct BrowserActivityGrid: View {
                     .preference(key: ActivityGridWidthKey.self, value: proxy.size.width)
             }
         }
-        .onPreferenceChange(ActivityGridWidthKey.self) { measuredWidth = $0 }
+        .onPreferenceChange(ActivityGridWidthKey.self) { next in
+            if abs(measuredWidth - next) > 0.5 {
+                measuredWidth = next
+                if columns != cachedColumns {
+                    refreshCellCache()
+                }
+            }
+        }
         // A sign-in records a day. The cell moves from its empty tone towards
         // the blue over the animation, so the tap is answered where it
         // happened rather than only after the next visit to this screen.
@@ -109,30 +147,29 @@ struct BrowserActivityGrid: View {
             withAnimation(BrowserMotion.activityRefresh(reduceMotion)) {
                 days = updated
             }
+            refreshCellCache()
         }
         .onAppear {
             days = UserDefaults.standard.dictionary(forKey: BrowserActivity.key) as? [String: Int] ?? [:]
             started = Date()
             visible = true
+            refreshCellCache()
         }
         .onDisappear { visible = false }
     }
 
     private func grid(at dateForAnimation: Date?) -> some View {
-        let today = calendar.startOfDay(for: Date())
         let cellSide = side
         let radius = cornerRadius
         let columnCount = columns
+        let cells = cachedCells.count == columnCount * Self.rows ? cachedCells : buildCells(columnCount: columnCount)
         return HStack(spacing: Self.spacing) {
             ForEach(0..<columnCount, id: \.self) { week in
                 VStack(spacing: Self.spacing) {
                     ForEach(0..<Self.rows, id: \.self) { day in
-                        let offset = week * 7 + day - (columnCount * 7 - 1)
-                        let date = calendar.date(byAdding: .day, value: offset, to: today)!
-                        let count = days[String(Int(date.timeIntervalSince1970))] ?? 0
-                        let phase = -offset % 17
+                        let meta = cells[week * Self.rows + day]
                         RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(color(level(count)))
+                            .fill(color(level(meta.count)))
                             .frame(width: cellSide, height: cellSide)
                             .overlay {
                                 if week == columnCount - 1 && day == Self.rows - 1 {
@@ -141,8 +178,8 @@ struct BrowserActivityGrid: View {
                                         .padding(-2.5)
                                 }
                             }
-                            .opacity(count > 0 ? cellOpacity(at: dateForAnimation, phase: phase) : 1)
-                            .accessibilityLabel("\(date.formatted(date: .abbreviated, time: .omitted))，活跃 \(count) 次")
+                            .opacity(meta.count > 0 ? cellOpacity(at: dateForAnimation, phase: meta.phase) : 1)
+                            .accessibilityLabel(meta.label)
                     }
                 }
             }

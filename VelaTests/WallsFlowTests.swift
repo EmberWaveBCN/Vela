@@ -9,6 +9,7 @@
 //
 
 import CoreGraphics
+import UIKit
 import XCTest
 @testable import Vela
 
@@ -422,5 +423,38 @@ final class WallsFlowTests: XCTestCase {
 
         settings.setHighPerformanceSite(false, host: "ys.mihoyo.com")
         XCTAssertFalse(settings.isHighPerformanceSite(host: "ys.mihoyo.com"))
+    }
+
+    func testPerformanceAndConflictRegressionGuards() {
+        // 1. Forced pinch-zoom must preserve Desktop Viewport rewrite instead of reverting it
+        XCTAssertTrue(WebPageScripts.desktopViewportScript.contains("__velaDesktopViewportApplied"))
+        XCTAssertTrue(WebPageScripts.gestureZoomViewportScript(enabled: true).contains("__velaDesktopViewportApplied"))
+
+        // 2. Native prototype patches must be cloaked and resize background sampling throttled
+        XCTAssertTrue(WebPageScripts.blobDownloadBridge.contains("velaNative"))
+        XCTAssertTrue(WebPageScripts.fullscreenBridge.contains("velaNative"))
+        XCTAssertTrue(WebPageScripts.pageBackgroundReporter.contains("scheduleResizeReport"))
+
+        // 3. Multi-window ContentBlocker observers must notify every window independently
+        let settings = SettingsService(defaults: defaults)
+        let blocker = ContentBlocker(settings: settings)
+        var firstWindowHits = 0
+        var secondWindowHits = 0
+        let token1 = blocker.addObserver { firstWindowHits += 1 }
+        let token2 = blocker.addObserver { secondWindowHits += 1 }
+        blocker.noteSettingsChanged()
+        XCTAssertEqual(firstWindowHits, 1)
+        XCTAssertEqual(secondWindowHits, 1)
+
+        blocker.removeObserver(token1)
+        blocker.noteSettingsChanged()
+        XCTAssertEqual(firstWindowHits, 1)
+        XCTAssertEqual(secondWindowHits, 2)
+        blocker.removeObserver(token2)
+
+        // 4. Device-tiered live WebView cap matches idiom cleanly
+        let idiom = UIDevice.current.userInterfaceIdiom
+        let expectedCap = (idiom == .pad || idiom == .mac) ? 12 : 8
+        XCTAssertEqual(TabManager.maximumLiveWebViews, expectedCap)
     }
 }

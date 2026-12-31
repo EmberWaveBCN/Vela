@@ -385,13 +385,17 @@ private struct MacWindowConfigurator: UIViewRepresentable {
     }
 
     final class MacWindowConfiguratorView: UIView {
+        private weak var configuredScene: UIWindowScene?
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             configureWindowIfPossible()
         }
 
         func configureWindowIfPossible() {
-            guard let windowScene = window?.windowScene else { return }
+            guard let windowScene = window?.windowScene,
+                  configuredScene !== windowScene else { return }
+            configuredScene = windowScene
             if let titlebar = windowScene.titlebar {
                 titlebar.titleVisibility = .hidden
                 titlebar.toolbar = nil

@@ -181,6 +181,9 @@ public final class DownloadService: NSObject {
     private var preparedRequests: [String: URLRequest] = [:]
     /// Progress is written to SQLite at most this often per task.
     private var lastProgressPersist: [String: Date] = [:]
+    /// Offloads periodic progress upserts and manifest snapshots off `@MainActor`
+    /// so active multi-segment downloads never stall UI scrolling on SQLite locks.
+    private let backgroundPersistQueue = DispatchQueue(label: "org.vela.browser.download-persist", qos: .utility)
 
     private final class WeakWebView {
         weak var view: WKWebView?
@@ -662,9 +665,16 @@ public final class DownloadService: NSObject {
             },
             onManifest: { [weak self] snapshot in
                 Task { @MainActor in
-                    guard let self, let task = try? self.repository.task(guid: snapshot.guid),
-                          self.isLive(task), self.activeGuids.contains(snapshot.guid) else { return }
-                    ManifestStore.save(snapshot)
+                    guard let self, self.activeGuids.contains(snapshot.guid) else { return }
+                    if let existing = self.tasks.first(where: { $0.guid == snapshot.guid }) {
+                        guard self.isLive(existing) else { return }
+                    } else {
+                        guard let task = try? self.repository.task(guid: snapshot.guid),
+                              self.isLive(task) else { return }
+                    }
+                    self.backgroundPersistQueue.async {
+                        ManifestStore.save(snapshot)
+                    }
                 }
             },
             onComplete: { [weak self] result in
@@ -736,16 +746,17 @@ public final class DownloadService: NSObject {
     }
 
     private func applyProgress(guid: String, received: Int64, total: Int64) {
-        guard let live = try? repository.task(guid: guid), isLive(live), live.status == .running else { return }
+        guard activeGuids.contains(guid) else { return }
         var updated: DownloadTask?
         if let index = tasks.firstIndex(where: { $0.guid == guid }) {
             var task = tasks[index]
+            guard isLive(task), task.status == .running else { return }
             task.receivedBytes = max(received, task.receivedBytes)
             if total > 0 { task.totalBytes = total }
             task.updatedAt = Date()
             tasks[index] = task
             updated = task
-        } else if var task = try? repository.task(guid: guid) {
+        } else if var task = try? repository.task(guid: guid), isLive(task), task.status == .running {
             task.receivedBytes = max(received, task.receivedBytes)
             if total > 0 { task.totalBytes = total }
             task.updatedAt = Date()
@@ -758,7 +769,11 @@ public final class DownloadService: NSObject {
         let now = Date()
         if now.timeIntervalSince(lastProgressPersist[guid] ?? .distantPast) > 0.75 {
             lastProgressPersist[guid] = now
-            persist(task)
+            let repo = self.repository
+            let snapshotTask = task
+            backgroundPersistQueue.async {
+                try? repo.upsert(snapshotTask)
+            }
         }
     }
 

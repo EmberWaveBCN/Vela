@@ -39,7 +39,7 @@ struct BackgroundPictureBackdrop: View {
         }
         .ignoresSafeArea()
         .task(id: stamp) {
-            image = BackgroundImageStore.load(stamp: stamp)
+            image = await BackgroundImageStore.loadAsync(stamp: stamp)
         }
         .accessibilityHidden(true)
     }

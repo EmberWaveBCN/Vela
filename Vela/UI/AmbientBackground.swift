@@ -343,7 +343,9 @@ struct AmbientBackgroundView: View {
         }
     }
 
-    /// One soft light source for the dark field.
+    /// One soft light source for the dark field. Uses an ultra-smooth multi-stop
+    /// radial gradient instead of a 200pt+ GPU Gaussian blur pass for identical
+    /// ambient warmth at a fraction of the fillrate cost.
     private func darkGlow(
         _ color: Color,
         x: CGFloat,
@@ -352,14 +354,15 @@ struct AmbientBackgroundView: View {
         opacity: Double,
         in size: CGSize
     ) -> some View {
-        let edge = max(size.width, size.height) * diameter
+        let edge = max(size.width, size.height) * diameter * 1.18
         return Circle()
             .fill(
                 RadialGradient(
-                    colors: [
-                        color.opacity(opacity),
-                        color.opacity(opacity * 0.32),
-                        color.opacity(0)
+                    stops: [
+                        .init(color: color.opacity(opacity * 0.92), location: 0.0),
+                        .init(color: color.opacity(opacity * 0.56), location: 0.28),
+                        .init(color: color.opacity(opacity * 0.18), location: 0.62),
+                        .init(color: color.opacity(0), location: 1.0)
                     ],
                     center: .center,
                     startRadius: 0,
@@ -367,7 +370,6 @@ struct AmbientBackgroundView: View {
                 )
             )
             .frame(width: edge, height: edge)
-            .blur(radius: edge * 0.16)
             .blendMode(.plusLighter)
             .position(x: size.width * x, y: size.height * y)
             .allowsHitTesting(false)
@@ -1159,13 +1161,28 @@ extension View {
     func browserSurfaceBackground(opacity: Double = 0.62) -> some View {
         background { AmbientSurfaceFill(opacity: opacity).ignoresSafeArea() }
     }
+}
 
-    /// Gives a presented sheet the app's background instead of the system's.
-    ///
+private struct BrowserInsideAmbientSheetKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+extension EnvironmentValues {
+    /// True when the current view hierarchy is already hosted inside a
+    /// `.browserAmbientSheet()`, so inner list/settings styles avoid stacking
+    /// a second full-screen `AmbientBackgroundView`.
+    var isInsideAmbientSheet: Bool {
+        get { self[BrowserInsideAmbientSheetKey.self] }
+        set { self[BrowserInsideAmbientSheetKey.self] = newValue }
+    }
+}
+
+extension View {
     /// The sheet's own content still has to leave its background clear for the
     /// field to show; `browserSurfaceBackground` / `browserListSurface` do that.
     func browserAmbientSheet() -> some View {
-        presentationBackground { AmbientBackgroundView() }
+        environment(\.isInsideAmbientSheet, true)
+            .presentationBackground { AmbientBackgroundView() }
             .presentationCornerRadius(BrowserRadius.sheet)
     }
 }

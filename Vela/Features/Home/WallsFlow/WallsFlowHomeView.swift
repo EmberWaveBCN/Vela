@@ -27,6 +27,7 @@ struct WallsFlowHomeView: View {
     let favoritesService: HomeFavoritesService
     let tabManager: TabManager
     let isPrivate: Bool
+    var isObscured: Bool = false
     let onNavigate: (URL) -> Void
     var onChromeSwipe: ((CGFloat) -> Void)? = nil
     let onOpenBookmarks: () -> Void
@@ -60,7 +61,48 @@ struct WallsFlowHomeView: View {
     @State private var lastHoverTime: TimeInterval = 0
     @State private var lastDragPoint: CGPoint? = nil
     @State private var lastDragTime: TimeInterval = 0
+    @State private var dragMaxHorizontalDrift: CGFloat = 0
+    @State private var dragStartedInLeftEdge: Bool = false
     @FocusState private var isSearchFocused: Bool
+
+    private static let clock24Formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    private static let clock24SecondsFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
+    private static let clock12Formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "a h:mm"
+        return f
+    }()
+
+    private static let clock12SecondsFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "a h:mm:ss"
+        return f
+    }()
+
+    private static let chineseDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日EEEE"
+        return f
+    }()
+
+    private var effectiveAnimationsPaused: Bool {
+        prefs.isAnimationPaused || isObscured
+    }
 
     private let canvasCoordinateSpace = "vela.wallsflow.canvas"
     private var isCompact: Bool { horizontalSizeClass == .compact }
@@ -162,7 +204,7 @@ struct WallsFlowHomeView: View {
                     customVideoURL: store.customVideoURL,
                     customImageURL: store.customImageURL,
                     mediaRevision: store.mediaRevision,
-                    isPaused: prefs.isAnimationPaused,
+                    isPaused: effectiveAnimationsPaused,
                     blurRadius: prefs.blurRadius,
                     dimOpacity: prefs.dimOpacity,
                     isLightTheme: isLightTheme,
@@ -180,7 +222,7 @@ struct WallsFlowHomeView: View {
                         WallsFlowPhysicsOverlay(
                             effect: prefs.particleEffect,
                             intensity: prefs.particleIntensity,
-                            isPaused: prefs.isAnimationPaused,
+                            isPaused: effectiveAnimationsPaused,
                             isLightTheme: isLightTheme,
                             colliders: snowColliders,
                             resetToken: store.accumulationResetToken,
@@ -402,7 +444,14 @@ struct WallsFlowHomeView: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 6, coordinateSpace: .named(canvasCoordinateSpace))
                     .onChanged { value in
-                        guard !isPrivate, prefs.particleEffect != .none else { return }
+                        // Yield the left 32pt edge cleanly to the system/app edge-swipe-back recognizer
+                        if lastDragPoint == nil {
+                            dragStartedInLeftEdge = value.startLocation.x < 32
+                            dragMaxHorizontalDrift = 0
+                        }
+                        dragMaxHorizontalDrift = max(dragMaxHorizontalDrift, abs(value.translation.width))
+                        guard !dragStartedInLeftEdge else { return }
+                        guard !isPrivate, prefs.particleEffect != .none, !effectiveAnimationsPaused else { return }
                         let now = ProcessInfo.processInfo.systemUptime
                         let location = value.location
                         let velocity: CGVector
@@ -420,10 +469,18 @@ struct WallsFlowHomeView: View {
                         physicsController.enqueueBrush(at: location, velocity: velocity)
                     }
                     .onEnded { value in
+                        let startedInEdge = dragStartedInLeftEdge
+                        let maxHorizontal = dragMaxHorizontalDrift
                         lastDragPoint = nil
-                        guard let onChromeSwipe else { return }
-                        if abs(value.translation.height) > 24,
-                           abs(value.translation.height) > abs(value.translation.width) * 1.4 {
+                        dragStartedInLeftEdge = false
+                        dragMaxHorizontalDrift = 0
+                        guard !startedInEdge, let onChromeSwipe else { return }
+                        // Strict gesture intent arbitration: only toggle bottom chrome on a
+                        // deliberate vertical-dominant swipe (> 64pt, minimal horizontal sweep)
+                        // so snow brushing and shortcut scrolling never hide the bar accidentally.
+                        let dy = abs(value.translation.height)
+                        let dx = abs(value.translation.width)
+                        if dy > 64, dy > dx * 2.0, maxHorizontal < 28 {
                             onChromeSwipe(value.translation.height)
                         }
                     }
@@ -676,21 +733,15 @@ struct WallsFlowHomeView: View {
     }
 
     private func formattedClock(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
         if prefs.uses24HourClock {
-            formatter.dateFormat = prefs.showsSeconds ? "HH:mm:ss" : "HH:mm"
+            return (prefs.showsSeconds ? Self.clock24SecondsFormatter : Self.clock24Formatter).string(from: date)
         } else {
-            formatter.dateFormat = prefs.showsSeconds ? "a h:mm:ss" : "a h:mm"
+            return (prefs.showsSeconds ? Self.clock12SecondsFormatter : Self.clock12Formatter).string(from: date)
         }
-        return formatter.string(from: date)
     }
 
     private func formattedChineseDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M月d日EEEE"
-        return formatter.string(from: date)
+        Self.chineseDateFormatter.string(from: date)
     }
 
     // MARK: - Responsive Weather Row
@@ -833,9 +884,8 @@ struct WallsFlowHomeView: View {
     }
 
     private func dismissSearchFocus() {
-        if isSearchFocused {
-            isSearchFocused = false
-        }
+        guard isSearchFocused else { return }
+        isSearchFocused = false
         UIApplication.shared.sendAction(
             #selector(UIResponder.resignFirstResponder),
             to: nil,
@@ -862,21 +912,28 @@ struct WallsFlowHomeView: View {
         }
     }
 
-    // MARK: - Translucent Blurred Glass Shortcuts Dock + Inline Equal-Size "+" Tile
+    // MARK: - Independent Floating Frosted Glass Shortcut Icons + Equal-Size "+" Tile
 
     private var shortcutsSection: some View {
         let favorites = favoritesService.favorites
-        let tileSize: CGFloat = isCompact ? 68 : 74
-        let iconBoxSize: CGFloat = isCompact ? 38 : 42
-        let dockShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let tileWidth: CGFloat = isCompact ? 68 : 76
+        let plateSize: CGFloat = isCompact ? 50 : 56
+        let plateCornerRadius: CGFloat = isCompact ? 14 : 16
+        let iconArtworkSize: CGFloat = isCompact ? 28 : 32
 
-        return CenteredWrapLayout(horizontalSpacing: isCompact ? 8 : 12, verticalSpacing: isCompact ? 8 : 12) {
+        return CenteredWrapLayout(
+            horizontalSpacing: isCompact ? 12 : 18,
+            verticalSpacing: isCompact ? 14 : 18
+        ) {
             ForEach(favorites) { favorite in
                 WallsFlowShortcutCard(
                     favorite: favorite,
-                    tileSize: tileSize,
-                    iconSize: iconBoxSize,
+                    tileWidth: tileWidth,
+                    plateSize: plateSize,
+                    plateCornerRadius: plateCornerRadius,
+                    iconSize: iconArtworkSize,
                     isLightTheme: isLightTheme,
+                    coordinateSpaceName: canvasCoordinateSpace,
                     refreshToken: iconRefreshTokens[favorite.id] ?? 0,
                     onOpen: {
                         dismissSearchFocus()
@@ -896,8 +953,17 @@ struct WallsFlowHomeView: View {
                     },
                     onEdit: { editingFavorite = favorite },
                     onRefreshIcon: {
-                        HomeFavoriteIconStore.shared.remove(forKey: favorite.id)
-                        iconRefreshTokens[favorite.id, default: 0] &+= 1
+                        let host = favorite.displayHost
+                        let favId = favorite.id
+                        HomeFavoriteIconStore.shared.remove(forKey: favId)
+                        SiteIconView.clearMemoryCache()
+                        Task {
+                            await SiteIconDiscovery.shared.clear(forHost: host)
+                            await SiteIconLoader.shared.clearFailures(forHost: host)
+                            await MainActor.run {
+                                iconRefreshTokens[favId, default: 0] &+= 1
+                            }
+                        }
                     },
                     onRemove: {
                         favoritesService.remove(id: favorite.id)
@@ -905,110 +971,21 @@ struct WallsFlowHomeView: View {
                 )
             }
 
-            // Inline "+" tile matching exact shortcut icon & tile dimensions
-            Button {
-                dismissSearchFocus()
-                showingNewFavorite = true
-            } label: {
-                VStack(spacing: 6) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(isLightTheme ? Color.white.opacity(0.24) : Color.white.opacity(0.12))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder(
-                                        isLightTheme ? Color.white.opacity(0.62) : Color.white.opacity(0.26),
-                                        lineWidth: 0.85
-                                    )
-                            }
-                        Image(systemName: "plus")
-                            .font(.system(size: isCompact ? 18 : 20, weight: .medium))
-                            .foregroundStyle(isLightTheme ? Color(red: 0.10, green: 0.13, blue: 0.18).opacity(0.86) : .white.opacity(0.92))
-                    }
-                    .frame(width: iconBoxSize, height: iconBoxSize)
-
-                    Text("添加")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(isLightTheme ? Color(red: 0.10, green: 0.13, blue: 0.18).opacity(0.82) : .white.opacity(0.86))
-                        .shadow(color: Color.black.opacity(isLightTheme ? 0.06 : 0.35), radius: 3, y: 1)
-                        .lineLimit(1)
+            // Inline "+" tile matching exact shortcut icon plate size, glass material & snow collider
+            WallsFlowAddShortcutTile(
+                tileWidth: tileWidth,
+                plateSize: plateSize,
+                plateCornerRadius: plateCornerRadius,
+                isLightTheme: isLightTheme,
+                coordinateSpaceName: canvasCoordinateSpace,
+                action: {
+                    dismissSearchFocus()
+                    showingNewFavorite = true
                 }
-                .padding(.horizontal, 4)
-                .frame(width: tileSize, height: tileSize)
-                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-            .buttonStyle(WallsFlowHoverCardStyle())
-            .help("添加快捷网站")
-        }
-        .padding(.horizontal, isCompact ? 12 : 18)
-        .padding(.vertical, isCompact ? 12 : 14)
-        .frame(maxWidth: 780)
-        .background {
-            shortcutsDockGlass(shape: dockShape)
-        }
-        .shadow(color: Color.black.opacity(isLightTheme ? 0.09 : 0.24), radius: 18, y: 8)
-        .wallsFlowSnowCollider(
-            id: "shortcuts-dock",
-            coordinateSpaceName: canvasCoordinateSpace,
-            shape: .roundedRect(cornerRadius: 22),
-            maxCapHeight: 7.0,
-            insetX: 8
-        )
-    }
-
-    @ViewBuilder
-    private func shortcutsDockGlass(shape: RoundedRectangle) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            shape
-                .fill(.clear)
-                .glassEffect(
-                    Glass.regular.tint(
-                        (isLightTheme ? Color.white : Color.black).opacity(isLightTheme ? 0.12 : 0.14)
-                    ),
-                    in: shape
-                )
-                .overlay {
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(isLightTheme ? 0.68 : 0.30),
-                                Color.white.opacity(isLightTheme ? 0.22 : 0.08)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.8
-                    )
-                }
-        } else {
-            legacyShortcutsDockGlass(shape: shape)
-        }
-        #else
-        legacyShortcutsDockGlass(shape: shape)
-        #endif
-    }
-
-    private func legacyShortcutsDockGlass(shape: RoundedRectangle) -> some View {
-        ZStack {
-            shape
-                .fill(.ultraThinMaterial)
-                .opacity(0.76)
-            shape
-                .fill(isLightTheme ? Color.white.opacity(0.14) : Color.black.opacity(0.16))
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: [
-                        Color.white.opacity(isLightTheme ? 0.62 : 0.28),
-                        Color.white.opacity(isLightTheme ? 0.18 : 0.06)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                lineWidth: 0.8
             )
         }
-        .environment(\.colorScheme, isLightTheme ? .light : .dark)
+        .padding(.top, isCompact ? 4 : 6)
+        .frame(maxWidth: 740)
     }
 
     // MARK: - Bottom-Left Editorial Greeting & Daily Mantra
@@ -1269,13 +1246,93 @@ private struct SidebarSnowplowReporter: ViewModifier, Animatable {
     }
 }
 
-// MARK: - Unified Borderless Shortcut Tile Inside Translucent Glass Dock
+// MARK: - Independent Floating Translucent Frosted Shortcut Icon Tiles
+
+/// Airy, ultra-thin frosted glass squircle plate shared by website shortcuts and
+/// the inline "+" button so wallpaper color breathes cleanly around and through
+/// every icon without a bulky outer glass slab.
+private struct WallsFlowShortcutIconPlate<Content: View>: View {
+    let plateSize: CGFloat
+    let cornerRadius: CGFloat
+    let isLightTheme: Bool
+    let isHovered: Bool
+    let colliderId: String
+    let coordinateSpaceName: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        ZStack {
+            ZStack {
+                shape
+                    .fill(.ultraThinMaterial)
+                    .opacity(isLightTheme ? (isHovered ? 0.72 : 0.60) : (isHovered ? 0.64 : 0.52))
+                shape
+                    .fill(
+                        LinearGradient(
+                            colors: isLightTheme
+                                ? [
+                                    Color.white.opacity(isHovered ? 0.36 : 0.24),
+                                    Color.white.opacity(isHovered ? 0.14 : 0.07)
+                                ]
+                                : [
+                                    Color.white.opacity(isHovered ? 0.18 : 0.10),
+                                    Color.white.opacity(isHovered ? 0.05 : 0.02)
+                                ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                shape
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: isLightTheme
+                                ? [
+                                    Color.white.opacity(isHovered ? 0.86 : 0.70),
+                                    Color.white.opacity(isHovered ? 0.32 : 0.20)
+                                ]
+                                : [
+                                    Color.white.opacity(isHovered ? 0.44 : 0.28),
+                                    Color.white.opacity(isHovered ? 0.12 : 0.06)
+                                ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+            }
+            .environment(\.colorScheme, isLightTheme ? .light : .dark)
+
+            content()
+        }
+        .frame(width: plateSize, height: plateSize)
+        .wallsFlowSnowCollider(
+            id: colliderId,
+            coordinateSpaceName: coordinateSpaceName,
+            shape: .roundedRect(cornerRadius: cornerRadius),
+            maxCapHeight: 4.8,
+            insetX: 3
+        )
+        .shadow(
+            color: Color.black.opacity(isLightTheme ? (isHovered ? 0.15 : 0.09) : (isHovered ? 0.34 : 0.22)),
+            radius: isHovered ? 13 : 9,
+            y: isHovered ? 6 : 4
+        )
+        .scaleEffect(isHovered ? 1.05 : 1.0)
+        .offset(y: isHovered ? -2 : 0)
+        .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isHovered)
+    }
+}
 
 private struct WallsFlowShortcutCard: View {
     let favorite: HomeFavorite
-    let tileSize: CGFloat
+    let tileWidth: CGFloat
+    let plateSize: CGFloat
+    let plateCornerRadius: CGFloat
     let iconSize: CGFloat
     let isLightTheme: Bool
+    let coordinateSpaceName: String
     let refreshToken: Int
     let onOpen: () -> Void
     let onOpenInNewTab: () -> Void
@@ -1283,33 +1340,44 @@ private struct WallsFlowShortcutCard: View {
     let onRefreshIcon: () -> Void
     let onRemove: () -> Void
 
+    @State private var isHovered = false
+
     var body: some View {
         Button(action: onOpen) {
-            VStack(spacing: 6) {
-                SiteIconView(
-                    host: favorite.displayHost,
-                    size: iconSize,
-                    allowsThirdPartyLookup: true,
-                    cornerRadius: 11,
-                    allowsPageDiscovery: true,
-                    persistentCacheKey: favorite.id,
-                    refreshToken: refreshToken,
-                    showsBackgroundPlate: false
-                )
-                .frame(width: iconSize, height: iconSize)
+            VStack(spacing: 7) {
+                WallsFlowShortcutIconPlate(
+                    plateSize: plateSize,
+                    cornerRadius: plateCornerRadius,
+                    isLightTheme: isLightTheme,
+                    isHovered: isHovered,
+                    colliderId: "shortcut-\(favorite.id)",
+                    coordinateSpaceName: coordinateSpaceName
+                ) {
+                    SiteIconView(
+                        host: favorite.displayHost,
+                        size: iconSize,
+                        allowsThirdPartyLookup: true,
+                        cornerRadius: iconSize * 0.26,
+                        allowsPageDiscovery: true,
+                        persistentCacheKey: favorite.id,
+                        refreshToken: refreshToken,
+                        showsBackgroundPlate: false
+                    )
+                    .frame(width: iconSize, height: iconSize)
+                }
 
                 Text(favorite.displayTitle)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(isLightTheme ? Color(red: 0.09, green: 0.12, blue: 0.17) : .white.opacity(0.95))
-                    .shadow(color: Color.black.opacity(isLightTheme ? 0.06 : 0.36), radius: 3, y: 1)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(isLightTheme ? Color(red: 0.09, green: 0.12, blue: 0.17).opacity(0.92) : .white.opacity(0.94))
+                    .shadow(color: Color.black.opacity(isLightTheme ? 0.10 : 0.48), radius: 4, y: 1.5)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .padding(.horizontal, 4)
-            .frame(width: tileSize, height: tileSize)
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(width: tileWidth)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(WallsFlowHoverCardStyle())
+        .buttonStyle(WallsFlowShortcutPressStyle())
+        .onHover { isHovered = $0 }
         .contextMenu {
             Button("在新标签页打开", systemImage: "plus.square.on.square", action: onOpenInNewTab)
             Button("编辑快捷方式", systemImage: "pencil", action: onEdit)
@@ -1321,18 +1389,56 @@ private struct WallsFlowShortcutCard: View {
     }
 }
 
-private struct WallsFlowHoverCardStyle: ButtonStyle {
+private struct WallsFlowAddShortcutTile: View {
+    let tileWidth: CGFloat
+    let plateSize: CGFloat
+    let plateCornerRadius: CGFloat
+    let isLightTheme: Bool
+    let coordinateSpaceName: String
+    let action: () -> Void
+
     @State private var isHovered = false
 
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                WallsFlowShortcutIconPlate(
+                    plateSize: plateSize,
+                    cornerRadius: plateCornerRadius,
+                    isLightTheme: isLightTheme,
+                    isHovered: isHovered,
+                    colliderId: "shortcut-add",
+                    coordinateSpaceName: coordinateSpaceName
+                ) {
+                    Image(systemName: "plus")
+                        .font(.system(size: plateSize * 0.36, weight: .medium))
+                        .foregroundStyle(
+                            isLightTheme
+                                ? Color(red: 0.10, green: 0.13, blue: 0.18).opacity(isHovered ? 0.94 : 0.78)
+                                : .white.opacity(isHovered ? 0.98 : 0.86)
+                        )
+                }
+
+                Text("添加")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(isLightTheme ? Color(red: 0.09, green: 0.12, blue: 0.17).opacity(0.84) : .white.opacity(0.86))
+                    .shadow(color: Color.black.opacity(isLightTheme ? 0.10 : 0.45), radius: 4, y: 1.5)
+                    .lineLimit(1)
+            }
+            .frame(width: tileWidth)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(WallsFlowShortcutPressStyle())
+        .onHover { isHovered = $0 }
+        .help("添加快捷网站")
+    }
+}
+
+private struct WallsFlowShortcutPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white.opacity(configuration.isPressed ? 0.18 : (isHovered ? 0.13 : 0)))
-            }
-            .scaleEffect(configuration.isPressed ? 0.93 : (isHovered ? 1.06 : 1.0))
-            .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isHovered)
-            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
-            .onHover { isHovered = $0 }
+            .scaleEffect(configuration.isPressed ? 0.92 : 1.0)
+            .opacity(configuration.isPressed ? 0.86 : 1.0)
+            .animation(.easeOut(duration: 0.11), value: configuration.isPressed)
     }
 }

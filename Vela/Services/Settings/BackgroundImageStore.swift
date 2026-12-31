@@ -49,6 +49,23 @@ enum BackgroundImageStore {
         return image
     }
 
+    /// Decodes and prepares the custom background picture off the main actor so
+    /// switching backgrounds or launching with a custom photo never drops frames.
+    @MainActor
+    static func loadAsync(stamp: Double?) async -> UIImage? {
+        guard let stamp else { return nil }
+        if let cached, cached.stamp == stamp { return cached.image }
+        let path = fileUrl.path
+        let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
+            guard let raw = UIImage(contentsOfFile: path) else { return nil }
+            return raw.preparingForDisplay() ?? raw
+        }.value
+        if let decoded {
+            cached = (stamp, decoded)
+        }
+        return decoded
+    }
+
     /// Downscales, encodes and writes an image, returning the stamp that
     /// refers to it.
     ///

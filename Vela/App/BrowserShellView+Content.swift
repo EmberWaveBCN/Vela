@@ -186,6 +186,11 @@ extension BrowserShellView {
                                             ? env.services.privateHomeFavorites : env.homeFavorites,
                                         tabManager: tabManager,
                                         isPrivate: tab.privacyMode == .private,
+                                        isObscured: showTabsOverview
+                                            || shell.tabOverviewHero != nil
+                                            || omnibox.isEditing
+                                            || novelSession != nil
+                                            || !shell.overlays.isEmpty,
                                         onNavigate: { url in navigate(to: url, in: tab) },
                                         onChromeSwipe: homeChromeSwipeHandler,
                                         onOpenBookmarks: { showBookmarks = true },

@@ -90,7 +90,12 @@ struct SiteIconView: View {
     /// Decoded icons for this process, keyed by URL. `URLSession`'s own cache
     /// answers the bytes; this one answers the decode, so a tile that scrolls
     /// back into view shows instantly.
-    private static let iconCache = NSCache<NSString, UIImage>()
+    private static let iconCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 180
+        cache.totalCostLimit = 24 * 1024 * 1024
+        return cache
+    }()
 
     var body: some View {
         ZStack {
@@ -269,7 +274,10 @@ struct SiteIconView: View {
             guard let candidate = await Self.consume(url) else { continue }
             guard !Task.isCancelled else { return }
             if accept(candidate) {
-                let opaque = Self.isOpaqueCanvas(candidate)
+                let opaque = await Task.detached(priority: .utility) {
+                    Self.isOpaqueCanvas(candidate)
+                }.value
+                guard !Task.isCancelled else { return }
                 present(candidate, opaque: opaque)
                 if let persistentCacheKey {
                     HomeFavoriteIconStore.shared.save(candidate, hasOpaqueCanvas: opaque, forKey: persistentCacheKey)
@@ -279,7 +287,10 @@ struct SiteIconView: View {
         }
 
         if let best {
-            let opaque = Self.isOpaqueCanvas(best)
+            let opaque = await Task.detached(priority: .utility) {
+                Self.isOpaqueCanvas(best)
+            }.value
+            guard !Task.isCancelled else { return }
             present(best, opaque: opaque)
             if let persistentCacheKey {
                 HomeFavoriteIconStore.shared.save(best, hasOpaqueCanvas: opaque, forKey: persistentCacheKey)
@@ -297,7 +308,8 @@ struct SiteIconView: View {
             for: url,
             prepare: preparedArtwork
         ) else { return nil }
-        iconCache.setObject(prepared, forKey: key)
+        let pixelBytes = Int(prepared.size.width * prepared.scale * prepared.size.height * prepared.scale * 4)
+        iconCache.setObject(prepared, forKey: key, cost: max(1024, pixelBytes))
         return prepared
     }
 

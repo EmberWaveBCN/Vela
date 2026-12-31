@@ -48,11 +48,16 @@ public final class WebDAVSyncService {
     @ObservationIgnored private nonisolated(unsafe) var debounceTask: Task<Void, Never>?
     @ObservationIgnored private nonisolated(unsafe) var periodicTask: Task<Void, Never>?
     private var hasPendingLocalChanges = false
+    private var hasPendingHighPriorityChange = false
     private var lastAutoAttemptAt: Date?
     private var consecutiveFailures = 0
 
     private static let maxConflictRetries = 3
-    private static let localChangeDebounceSeconds: UInt64 = 8
+    /// Bookmarks, favorites, settings, and scripts sync promptly after edits.
+    private static let localChangeDebounceSeconds: UInt64 = 12
+    /// Routine page-visit history batches calmly while actively browsing (and
+    /// still flushes immediately when entering the background).
+    private static let historyChangeDebounceSeconds: UInt64 = 45
     private static let foregroundCooldownSeconds: TimeInterval = 60
 
     public init(
@@ -81,9 +86,10 @@ public final class WebDAVSyncService {
             forName: .velaSyncLocalDataChanged,
             object: nil,
             queue: nil
-        ) { [weak self] _ in
+        ) { [weak self] notification in
+            let isLowPriority = (notification.userInfo?["priority"] as? String) == "low"
             Task { @MainActor [weak self] in
-                self?.handleLocalDataChanged()
+                self?.handleLocalDataChanged(isLowPriority: isLowPriority)
             }
         }
     }
@@ -162,6 +168,7 @@ public final class WebDAVSyncService {
 
         debounceTask?.cancel()
         debounceTask = nil
+        hasPendingHighPriorityChange = false
         var taskId = UIBackgroundTaskIdentifier.invalid
         taskId = UIApplication.shared.beginBackgroundTask(withName: "WebDAV Sync Flush") {
             if taskId != .invalid {
@@ -180,14 +187,26 @@ public final class WebDAVSyncService {
         }
     }
 
-    private func handleLocalDataChanged() {
+    private func handleLocalDataChanged(isLowPriority: Bool = false) {
         guard syncSettings.enabled, !authPaused else { return }
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         hasPendingLocalChanges = true
+        // Do not push out an already-scheduled high-priority sync (bookmarks,
+        // favorites, settings) when a routine browsing history visit arrives.
+        if isLowPriority && hasPendingHighPriorityChange && debounceTask != nil {
+            return
+        }
+        if !isLowPriority {
+            hasPendingHighPriorityChange = true
+        }
+        let delaySeconds = hasPendingHighPriorityChange
+            ? Self.localChangeDebounceSeconds
+            : Self.historyChangeDebounceSeconds
         debounceTask?.cancel()
         debounceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: Self.localChangeDebounceSeconds * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: delaySeconds * 1_000_000_000)
             guard !Task.isCancelled, let self, self.syncSettings.enabled, !self.authPaused else { return }
+            self.hasPendingHighPriorityChange = false
             _ = await self.syncNow(trigger: .localChange)
         }
     }
@@ -213,6 +232,7 @@ public final class WebDAVSyncService {
     private func stopSchedulers() {
         debounceTask?.cancel()
         debounceTask = nil
+        hasPendingHighPriorityChange = false
         periodicTask?.cancel()
         periodicTask = nil
     }

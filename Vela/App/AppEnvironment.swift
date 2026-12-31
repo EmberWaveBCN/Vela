@@ -38,6 +38,7 @@ public final class AppEnvironment {
     /// Lightweight foreground main-thread stall detector (500 ms threshold),
     /// active only when `navigationLog.settings.enabled` is true.
     @ObservationIgnored public let hangMonitor: MainThreadHangMonitor
+    @ObservationIgnored private var contentBlockerObserverToken: UUID?
     /// The private session's novel shelf, created on demand and dropped when
     /// the session ends. It runs on its own in-memory database, so nothing it
     /// writes can reach the regular novel tables.
@@ -112,8 +113,9 @@ public final class AppEnvironment {
         services.downloads.beginPrivateSession(windowId: windowId, sessionId: privateDownloadSessionId)
         coordinator.attach(tabManager: tabManager)
         // The rule list may finish compiling after the session's web views
-        // exist; this is what puts it on those pages too.
-        services.contentBlocker.onChange = { [weak coordinator] in
+        // exist; register a per-window observer so multiple iPad/Mac windows
+        // all receive content-blocker updates without clobbering each other.
+        contentBlockerObserverToken = services.contentBlocker.addObserver { [weak coordinator] in
             coordinator?.reloadContentBlockerIntoOpenWebViews()
         }
         tabManager.onPrivateSessionStarted = { [weak self] in
@@ -132,6 +134,15 @@ public final class AppEnvironment {
         }
         services.bootOnce()
         bootWindow()
+    }
+
+    deinit {
+        if let token = contentBlockerObserverToken {
+            let blocker = services.contentBlocker
+            Task { @MainActor in
+                blocker.removeObserver(token)
+            }
+        }
     }
 
     // MARK: - Shared services, forwarded

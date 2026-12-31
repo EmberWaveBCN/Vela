@@ -11,11 +11,9 @@ extension BrowserShellView {
     /// the app itself — home, reader, error, empty — and in sheets, which draw
     /// their own.
     var showsAmbientRootBackground: Bool {
-        // An edge swipe pulls the page to the right and reveals the surface
-        // underneath. Forcing the ambient field for the length of the gesture
-        // gives it a lit stage instead of the flat palette colour a page
-        // normally covers.
-        if swipeBackTranslation > 0.5 || isSwipeBackCompleting { return true }
+        // Avoid mounting AmbientBackgroundView mid-gesture on frame 1 of
+        // edge-swipe-back; the static `palette.surface` below is already
+        // instant and hitch-free during interactive swipe gestures.
         if novelSession != nil { return false }
         if showsBackgroundPictureAtRoot { return false }
         guard let tab = activeTab else { return true }

@@ -31,6 +31,9 @@ struct WallsFlowWallpaperLayer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
+    @State private var loadedCustomImage: UIImage? = nil
+    @State private var loadedCustomImageKey: String = ""
+
     private static let isRunningUnitTests =
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
@@ -38,13 +41,24 @@ struct WallsFlowWallpaperLayer: View {
         isPaused || reduceMotion || scenePhase != .active || Self.isRunningUnitTests
     }
 
+    private var customImageLoadKey: String {
+        guard wallpaper == .customImage, let url = customImageURL else { return "" }
+        return "\(url.path)|\(mediaRevision)"
+    }
+
+    /// Avoids double full-screen Gaussian blur when `.customImage` is in `.smartFit`
+    /// mode (where `.smartFit` already handles its own ambient blurred backdrop).
+    private var appliesOuterBlur: Bool {
+        !(wallpaper == .customImage && !isPrivate && scaleMode == .smartFit)
+    }
+
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 wallpaperContent(size: geo.size)
                     .frame(width: geo.size.width, height: geo.size.height)
-                    .blur(radius: blurRadius)
-                    .scaleEffect(blurRadius > 0.5 ? 1.03 : 1.0)
+                    .blur(radius: appliesOuterBlur ? blurRadius : 0)
+                    .scaleEffect(appliesOuterBlur && blurRadius > 0.5 ? 1.03 : 1.0)
                     .clipped()
 
                 // Soft theme-aware legibility scrim
@@ -75,6 +89,21 @@ struct WallsFlowWallpaperLayer: View {
             .clipped()
         }
         .ignoresSafeArea()
+        .task(id: customImageLoadKey) {
+            let key = customImageLoadKey
+            guard !key.isEmpty, let url = customImageURL else {
+                loadedCustomImage = nil
+                loadedCustomImageKey = ""
+                return
+            }
+            if loadedCustomImageKey == key, loadedCustomImage != nil {
+                return
+            }
+            let decoded = await WallsFlowWallpaperImageCache.shared.image(for: url, cacheKey: key)
+            guard !Task.isCancelled else { return }
+            loadedCustomImage = decoded
+            loadedCustomImageKey = key
+        }
     }
 
     @ViewBuilder
@@ -98,7 +127,9 @@ struct WallsFlowWallpaperLayer: View {
                     WallsFlowMistyForestSceneView(isPaused: effectivePaused, isLightTheme: isLightTheme)
                 }
             case .customImage:
-                if let url = customImageURL, let image = UIImage(contentsOfFile: url.path) {
+                if let url = customImageURL,
+                   let image = (loadedCustomImageKey == customImageLoadKey ? loadedCustomImage : nil)
+                    ?? WallsFlowWallpaperImageCache.shared.cachedImage(forKey: customImageLoadKey) {
                     customImageView(image: image, size: size)
                         .id("image-\(mediaRevision)-\(url.lastPathComponent)-\(scaleMode.rawValue)")
                 } else {
@@ -119,7 +150,7 @@ struct WallsFlowWallpaperLayer: View {
                     .resizable()
                     .scaledToFill()
                     .frame(width: size.width, height: size.height)
-                    .blur(radius: 34)
+                    .blur(radius: max(26, blurRadius + 24))
                     .scaleEffect(1.08)
                     .opacity(0.88)
                     .clipped()
@@ -128,6 +159,7 @@ struct WallsFlowWallpaperLayer: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: size.width, height: size.height)
+                    .blur(radius: blurRadius)
                     .shadow(color: .black.opacity(0.28), radius: 22, y: 0)
             }
             .frame(width: size.width, height: size.height)
@@ -350,18 +382,28 @@ private struct WallsFlowMistyForestSceneView: View {
             )
         )
 
-        // Soft morning sun glow behind distant peaks
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 68))
+        // Soft morning sun glow behind distant peaks (multi-stop radial gradient avoids 30fps GPU offscreen blur pass)
+        do {
             let sunX = size.width * (0.64 + 0.03 * sin(t * 0.08))
             let sunY = size.height * (0.34 + 0.015 * cos(t * 0.07))
-            let r = min(size.width, size.height) * 0.36
-            let glowColor = isLight
-                ? Color(red: 1.0, green: 0.98, blue: 0.88).opacity(0.62)
-                : Color(red: 0.88, green: 0.94, blue: 0.86).opacity(0.24)
-            layer.fill(
-                Path(ellipseIn: CGRect(x: sunX - r, y: sunY - r * 0.72, width: r * 2, height: r * 1.44)),
-                with: .color(glowColor)
+            let r = min(size.width, size.height) * 0.52
+            let baseColor = isLight
+                ? Color(red: 1.0, green: 0.98, blue: 0.88)
+                : Color(red: 0.88, green: 0.94, blue: 0.86)
+            let peakAlpha = isLight ? 0.56 : 0.22
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: sunX - r, y: sunY - r * 0.78, width: r * 2, height: r * 1.56)),
+                with: .radialGradient(
+                    Gradient(stops: [
+                        .init(color: baseColor.opacity(peakAlpha), location: 0.0),
+                        .init(color: baseColor.opacity(peakAlpha * 0.52), location: 0.36),
+                        .init(color: baseColor.opacity(peakAlpha * 0.14), location: 0.72),
+                        .init(color: baseColor.opacity(0.0), location: 1.0)
+                    ]),
+                    center: CGPoint(x: sunX, y: sunY),
+                    startRadius: 0,
+                    endRadius: r
+                )
             )
         }
 
@@ -395,23 +437,16 @@ private struct WallsFlowMistyForestSceneView: View {
             ctx.fill(path, with: .color(ridge.color))
 
             if idx < 3 {
-                ctx.drawLayer { layer in
-                    layer.addFilter(.blur(radius: 44))
-                    let d = Double(idx)
-                    let span = max(1, size.width + 520)
-                    let drift = ((t * (9.5 + d * 4.5) + d * 360).truncatingRemainder(dividingBy: span)) - 260
-                    let mistY = size.height * (ridge.yRatio + 0.05)
-                    let mistAlpha = isLight ? (0.34 - d * 0.05) : (0.14 - d * 0.02)
-                    layer.fill(
-                        Path(ellipseIn: CGRect(x: drift - 220, y: mistY - 46, width: 540, height: 92)),
-                        with: .color(Color.white.opacity(mistAlpha))
-                    )
-                    let drift2 = (((t * (7.0 + d * 3.2) + d * 210 + span * 0.5).truncatingRemainder(dividingBy: span))) - 260
-                    layer.fill(
-                        Path(ellipseIn: CGRect(x: drift2 - 200, y: mistY - 38, width: 480, height: 78)),
-                        with: .color(Color.white.opacity(mistAlpha * 0.78))
-                    )
-                }
+                // Soft radial mist banks — zero offscreen GPU blur passes per frame
+                let d = Double(idx)
+                let span = max(1, size.width + 520)
+                let drift = ((t * (9.5 + d * 4.5) + d * 360).truncatingRemainder(dividingBy: span)) - 260
+                let mistY = size.height * (ridge.yRatio + 0.05)
+                let mistAlpha = isLight ? (0.30 - d * 0.045) : (0.12 - d * 0.018)
+                drawSoftMistBank(ctx: &ctx, center: CGPoint(x: drift + 50, y: mistY), rx: 320, ry: 78, alpha: mistAlpha)
+
+                let drift2 = (((t * (7.0 + d * 3.2) + d * 210 + span * 0.5).truncatingRemainder(dividingBy: span))) - 260
+                drawSoftMistBank(ctx: &ctx, center: CGPoint(x: drift2 + 40, y: mistY + 2), rx: 285, ry: 68, alpha: mistAlpha * 0.76)
             }
         }
 
@@ -429,8 +464,67 @@ private struct WallsFlowMistyForestSceneView: View {
         }
     }
 
+    private func drawSoftMistBank(
+        ctx: inout GraphicsContext,
+        center: CGPoint,
+        rx: CGFloat,
+        ry: CGFloat,
+        alpha: Double
+    ) {
+        ctx.drawLayer { layer in
+            layer.translateBy(x: center.x, y: center.y)
+            layer.scaleBy(x: 1.0, y: ry / max(1, rx))
+            let rect = CGRect(x: -rx, y: -rx, width: rx * 2, height: rx * 2)
+            layer.fill(
+                Path(ellipseIn: rect),
+                with: .radialGradient(
+                    Gradient(stops: [
+                        .init(color: Color.white.opacity(alpha), location: 0.0),
+                        .init(color: Color.white.opacity(alpha * 0.55), location: 0.42),
+                        .init(color: Color.white.opacity(alpha * 0.14), location: 0.76),
+                        .init(color: Color.white.opacity(0.0), location: 1.0)
+                    ]),
+                    center: .zero,
+                    startRadius: 0,
+                    endRadius: rx
+                )
+            )
+        }
+    }
+
     private func pseudoRandom(_ seed: Int) -> Double {
         let x = sin(Double(seed) * 12.9898 + 78.233) * 43758.5453
         return x - floor(x)
+    }
+}
+
+// MARK: - Async Decoded Wallpaper Image Cache
+
+private final class WallsFlowWallpaperImageCache: @unchecked Sendable {
+    static let shared = WallsFlowWallpaperImageCache()
+
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 4
+        return c
+    }()
+
+    func cachedImage(forKey key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func image(for url: URL, cacheKey: String) async -> UIImage? {
+        if let hit = cache.object(forKey: cacheKey as NSString) {
+            return hit
+        }
+        let path = url.path
+        let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
+            guard let raw = UIImage(contentsOfFile: path) else { return nil }
+            return raw.preparingForDisplay() ?? raw
+        }.value
+        if let decoded {
+            cache.setObject(decoded, forKey: cacheKey as NSString)
+        }
+        return decoded
     }
 }

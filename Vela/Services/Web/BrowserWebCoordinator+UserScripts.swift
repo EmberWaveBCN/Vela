@@ -540,7 +540,7 @@ extension BrowserWebCoordinator {
 
                 guard !Task.isCancelled,
                       self.userScriptWorlds[tab.id + "|" + scriptId] == payload["_world"] as? String,
-                      self.settings.preferences.userScriptsEnabled,
+                      self.settings.preferences.allowsUserScripts(for: tab.privacyMode),
                       let liveScript = try? self.userScripts.script(id: scriptId), liveScript.enabled,
                       liveScript.updatedAt == self.userScriptVersions[tab.id + "|" + scriptId],
                       UserScriptNativePolicy.allows(type: payload["_download"] as? Bool == true ? "download" : "xhr", payload: payload, script: liveScript, origin: origin) else { return }
@@ -589,7 +589,7 @@ extension BrowserWebCoordinator {
                     guard let token = payload["documentToken"] as? String,
                           let frame, let live = self.userScriptWorlds[tab.id + "|" + scriptId], live == payload["_world"] as? String else { return }
                     let current = try await webView.evaluateJavaScript("window.__velaDocument", in: frame, contentWorld: .world(name: live)) as? String
-                    guard current == token, self.settings.preferences.userScriptsEnabled,
+                    guard current == token, self.settings.preferences.allowsUserScripts(for: tab.privacyMode),
                           let liveScript = try? self.userScripts.script(id: scriptId), liveScript.enabled,
                       liveScript.updatedAt == self.userScriptVersions[tab.id + "|" + scriptId],
                       UserScriptNativePolicy.allows(type: payload["_download"] as? Bool == true ? "download" : "xhr", payload: payload, script: liveScript, origin: origin) else { return }
@@ -685,7 +685,7 @@ extension BrowserWebCoordinator {
         Task { @MainActor [weak self] in
             guard let self else { return }
             guard self.userScriptWorlds[tab.id + "|" + scriptId] == payload["_world"] as? String,
-                  self.settings.preferences.userScriptsEnabled,
+                  self.settings.preferences.allowsUserScripts(for: tab.privacyMode),
                   let liveScript = try? self.userScripts.script(id: scriptId), liveScript.enabled,
                   liveScript.updatedAt == self.userScriptVersions[tab.id + "|" + scriptId] else { return }
             switch action {

@@ -276,6 +276,7 @@ struct DownloadLiveBanner: View {
 
     @Environment(\.browserPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var completedFileExists: Bool = false
 
     private var isDownloading: Bool { !activeTasks.isEmpty }
     private var primaryTask: DownloadTask? { activeTasks.first }
@@ -336,6 +337,18 @@ struct DownloadLiveBanner: View {
             onOpenList()
         }
         .accessibilityElement(children: .contain)
+        .task(id: "\(latestActivity?.destinationUrl?.path ?? "")|\(pulseToken)") {
+            guard isCompletedEvent, let url = latestActivity?.destinationUrl else {
+                completedFileExists = false
+                return
+            }
+            let path = url.path
+            let exists = await Task.detached(priority: .utility) {
+                FileManager.default.fileExists(atPath: path)
+            }.value
+            guard !Task.isCancelled else { return }
+            completedFileExists = exists
+        }
     }
 
     @ViewBuilder
@@ -370,8 +383,7 @@ struct DownloadLiveBanner: View {
     @ViewBuilder
     private var trailingControls: some View {
         HStack(spacing: 6) {
-            if isCompletedEvent, let url = latestActivity?.destinationUrl,
-               FileManager.default.fileExists(atPath: url.path) {
+            if isCompletedEvent, let url = latestActivity?.destinationUrl, completedFileExists {
                 Button {
                     onOpenFile(url)
                 } label: {

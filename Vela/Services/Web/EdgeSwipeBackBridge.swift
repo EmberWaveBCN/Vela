@@ -62,6 +62,10 @@ struct EdgeSwipeBackBridge: UIViewRepresentable {
         }
     }
 
+    static func dismantleUIView(_ view: EdgeSwipeBridgeView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
@@ -94,6 +98,15 @@ struct EdgeSwipeBackBridge: UIViewRepresentable {
             }
             recognizer.edgeWidth = parent?.edgeWidth ?? 44
             recognizer.isEnabled = parent?.isEnabled ?? false
+        }
+
+        func detach() {
+            if let recognizer {
+                recognizer.isEnabled = false
+                recognizer.view?.removeGestureRecognizer(recognizer)
+            }
+            recognizer = nil
+            parent = nil
         }
 
         @objc private func edgePanned(_ sender: LeftEdgeBackGestureRecognizer) {

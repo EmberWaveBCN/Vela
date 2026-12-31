@@ -259,6 +259,15 @@ struct WebViewHost: UIViewRepresentable {
                 }
             case .changed:
                 guard pullBeganAtTop else { return }
+                let translation = pan.translation(in: scrollView)
+                // Cancel pull-to-refresh immediately if the user is panning
+                // horizontally (e.g. carousel or edge-back) while parked at y <= 0.
+                if !pullArmed && abs(translation.x) > 12 && abs(translation.x) > abs(translation.y) * 1.15 {
+                    pullBeganAtTop = false
+                    container.endPullIndicator(triggered: false)
+                    return
+                }
+                guard distance > 0.5 || pullArmed else { return }
                 container.updatePullIndicator(distance: distance, trigger: trigger)
                 if distance >= trigger, !pullArmed {
                     pullArmed = true

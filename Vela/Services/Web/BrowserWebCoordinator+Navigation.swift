@@ -577,15 +577,24 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
         }
     }
 
+    /// Executes a `WKNavigationDelegate` callback synchronously on the main
+    /// actor when WebKit delivers it on the main thread (preserving strict FIFO
+    /// ordering across rapid redirect/commit/finish sequences), falling back to
+    /// an async hop only if ever invoked off the main thread.
+    private nonisolated func runOnMainActor(_ work: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(work)
+        } else {
+            Task { @MainActor in work() }
+        }
+    }
+
     public nonisolated func webView(
         _ webView: WKWebView,
         navigationResponse: WKNavigationResponse,
         didBecome download: WKDownload
     ) {
-        Task { @MainActor in
-            // Assigning the delegate inside the main-actor hop rather than in
-            // the non-isolated body keeps the access to `downloads` on its own
-            // actor under strict concurrency checking.
+        runOnMainActor {
             download.delegate = self.downloads
             guard let tab = self.tab(for: webView) else { return }
             self.downloads.register(
@@ -602,7 +611,7 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
         navigationAction: WKNavigationAction,
         didBecome download: WKDownload
     ) {
-        Task { @MainActor in
+        runOnMainActor {
             download.delegate = self.downloads
             guard let tab = self.tab(for: webView) else { return }
             self.downloads.register(
@@ -618,7 +627,7 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
         _ webView: WKWebView,
         didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!
     ) {
-        Task { @MainActor in
+        runOnMainActor {
             guard let tab = self.tab(for: webView) else { return }
             let destination = webView.url?.absoluteString ?? tab.pendingUrl
 
@@ -658,7 +667,7 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
         _ webView: WKWebView,
         didStartProvisionalNavigation navigation: WKNavigation!
     ) {
-        Task { @MainActor in
+        runOnMainActor {
             self.beginNavigation(navigation, in: webView)
         }
     }
@@ -716,7 +725,7 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
     }
 
     public nonisolated func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        Task { @MainActor in
+        runOnMainActor {
             guard let tab = self.tab(for: webView),
                   !self.isStale(navigation, in: webView) else { return }
             // WebKit commits its own empty document when it cannot make a
@@ -754,7 +763,7 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
     }
 
     public nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        Task { @MainActor in
+        runOnMainActor {
             guard let tab = self.tab(for: webView),
                   !self.isStale(navigation, in: webView) else { return }
 
@@ -971,7 +980,7 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
         didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
     ) {
-        Task { @MainActor in
+        runOnMainActor {
             self.handleLoadFailure(webView: webView, navigation: navigation, error: error)
         }
     }
@@ -981,7 +990,7 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
         didFail navigation: WKNavigation!,
         withError error: Error
     ) {
-        Task { @MainActor in
+        runOnMainActor {
             self.handleLoadFailure(webView: webView, navigation: navigation, error: error)
         }
     }
@@ -993,7 +1002,7 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
     /// continue without the user dismissing anything. Only a tab opened by a
     /// page — not one the user opened — is closed this way.
     public nonisolated func webViewDidClose(_ webView: WKWebView) {
-        Task { @MainActor in
+        runOnMainActor {
             guard let tab = self.tab(for: webView),
                   tab.openSource == .webWindowOpen else { return }
             self.tabManager?.closeTab(id: tab.id)
@@ -1001,7 +1010,7 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
     }
 
     public nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        Task { @MainActor in
+        runOnMainActor {
             guard let tab = self.tab(for: webView) else { return }
             // A dead content process is not a network failure and is not
             // reported as one: the request succeeded and the renderer died. It

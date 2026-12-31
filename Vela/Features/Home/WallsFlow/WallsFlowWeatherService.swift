@@ -94,6 +94,8 @@ public final class WallsFlowWeatherService {
             self.isLoading = false
             switch outcome {
             case let .success(pair):
+                if self.coordCache.count >= 32 { self.coordCache.removeAll(keepingCapacity: true) }
+                if self.snapshotCache.count >= 32 { self.snapshotCache.removeAll(keepingCapacity: true) }
                 self.coordCache[cacheKey] = pair.place
                 self.snapshotCache[cacheKey] = pair.snapshot
                 self.snapshot = pair.snapshot

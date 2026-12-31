@@ -28,9 +28,9 @@ public final class ContentBlocker {
     private static let builtInSourcesDigest: String = {
         let joined = AdBlockBuiltInRules.filterLists
             .sorted { $0.key < $1.key }
-            .map { $0.key + ":" + Self.hash(Data($0.value.utf8)) }
+            .map { $0.key + ":" + ContentBlocker.hash(Data($0.value.utf8)) }
             .joined(separator: "|")
-        return Self.hash(Data(joined.utf8))
+        return ContentBlocker.hash(Data(joined.utf8))
     }()
 
     /// Registers an observer notified whenever ad-block or tracking rules

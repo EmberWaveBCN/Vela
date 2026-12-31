@@ -1031,7 +1031,7 @@ extension BrowserWebCoordinator: WKNavigationDelegate {
             // The back/forward list lived in the process that died.
             tab.canGoBack = false
             tab.canGoForward = false
-            log(tab: tab, event: .crash, url: tab.url, outcome: .failure)
+            self.log(tab: tab, event: .crash, url: tab.url, outcome: .failure)
         }
     }
 

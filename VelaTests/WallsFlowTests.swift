@@ -200,10 +200,10 @@ final class WallsFlowTests: XCTestCase {
             insetX: 6
         )
         XCTAssertNil(clockSurface.surfaceY(atNormalizedX: 0.50)) // Colon gap has no shelf
-        let leftDigitY = clockSurface.surfaceY(atNormalizedX: 0.14)
-        XCTAssertNotNil(leftDigitY)
-        XCTAssertGreaterThan(leftDigitY!, 100)
-        XCTAssertLessThan(leftDigitY!, 180)
+        let digit9Y = clockSurface.surfaceY(atNormalizedX: 0.34)
+        XCTAssertNotNil(digit9Y)
+        XCTAssertGreaterThan(digit9Y!, 100)
+        XCTAssertLessThan(digit9Y!, 180)
 
         // 2. Sidebar snowplow sweeps occupied right zone leftward WITHOUT resetting existing snow
         let sim = WallsFlowPhysicsSimulation()

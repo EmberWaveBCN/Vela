@@ -272,10 +272,8 @@ struct WallsFlowSoundPopover: View {
             }
             .padding(16)
         }
-        .frame(
-            width: horizontalSizeClass == .compact ? nil : 346,
-            maxHeight: horizontalSizeClass == .compact ? nil : 520
-        )
+        .frame(width: horizontalSizeClass == .compact ? nil : 346)
+        .frame(maxHeight: horizontalSizeClass == .compact ? nil : 520)
         .preferredColorScheme(isLightTheme ? .light : .dark)
         .fileImporter(
             isPresented: $showAudioImporter,

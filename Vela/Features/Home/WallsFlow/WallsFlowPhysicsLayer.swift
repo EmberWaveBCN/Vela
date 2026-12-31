@@ -244,7 +244,7 @@ private final class WallsFlowGlyphContourCache: @unchecked Sendable {
 
         // Make `:` and whitespace transparent while preserving exact typographic advance
         for (idx, scalar) in text.utf16.enumerated() {
-            if scalar == UInt16(ascii: ":") || scalar == UInt16(ascii: " ") {
+            if scalar == UInt16(UInt8(ascii: ":")) || scalar == UInt16(UInt8(ascii: " ")) {
                 attr.addAttribute(.foregroundColor, value: UIColor.clear, range: NSRange(location: idx, length: 1))
             }
         }

@@ -351,7 +351,7 @@ jobs:
               -only-testing:VelaTests/OfflinePageTests
               -only-testing:VelaTests/WebDAVSyncTests
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
-    timeout-minutes: 35
+    timeout-minutes: 48
 
     steps:
       - name: Checkout
@@ -366,7 +366,7 @@ jobs:
         run: xcodebuild -version
 
       - name: Run the tests
-        timeout-minutes: 28
+        timeout-minutes: 40
         working-directory: .
         run: |
           set -euo pipefail

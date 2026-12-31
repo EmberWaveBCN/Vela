@@ -62,7 +62,7 @@ jobs:
       dmg_name: ${{ steps.package.outputs.dmg_name }}
       zip_name: ${{ steps.package.outputs.zip_name }}
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
-    timeout-minutes: 35
+    timeout-minutes: 45
 
     steps:
       - name: Checkout

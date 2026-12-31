@@ -2,13 +2,13 @@
 //  WallsFlowAmbientAudio.swift
 //  Vela
 //
-//  Natural recorded ambient soundscape mixer powered by AVAudioPlayer:
-//  - 5 authentic natural ambient recordings (细雨、海浪、林间微风、温暖篝火、
-//    舒缓咖啡馆) downloaded silently on first play from open-source CC0/MIT
-//    audio libraries (jsDelivr CDN with GitHub raw fallback) and cached
-//    permanently under Application Support/Vela/WallsFlow/Sounds/.
-//  - Supports mixing multiple channels simultaneously with independent volume
-//    sliders, plus importing a custom local audio file (MP3 / M4A / WAV / AAC).
+//  Natural recorded ambient soundscape engine powered by AVAudioPlayer:
+//  - Curated one-tap focus soundscape presets (雨夜书房、海边冥想、炉火咖啡、林间清风)
+//  - 5 authentic natural recordings (窗外细雨、海浪潮汐、林间微风、温暖篝火、舒缓咖啡)
+//    cached silently on first play under Application Support/Vela/WallsFlow/Sounds/
+//  - Independent channel toggle cards (tapping starts/stops immediately, remembering
+//    each channel's preferred mix level) + explicit master volume control
+//  - Custom local audio import (MP3 / M4A / WAV / AAC)
 //
 
 import AVFoundation
@@ -37,6 +37,17 @@ public enum WallsFlowSoundChannel: String, CaseIterable, Identifiable, Sendable 
         case .campfire: return "温暖篝火"
         case .cafe: return "舒缓咖啡"
         case .custom: return "本地音频"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .rain: return "雨打玻璃的静谧白噪音"
+        case .waves: return "舒缓起伏的海岸潮声"
+        case .wind: return "轻拂松林的自然微风"
+        case .campfire: return "木柴噼啪的温暖炉火"
+        case .cafe: return "轻柔低语的咖啡馆氛围"
+        case .custom: return "已导入的自定义循环音频"
         }
     }
 
@@ -71,6 +82,46 @@ public enum WallsFlowSoundChannel: String, CaseIterable, Identifiable, Sendable 
     }
 }
 
+public enum WallsFlowSoundPreset: String, CaseIterable, Identifiable, Sendable {
+    case rainyStudy
+    case oceanMeditation
+    case cozyCafe
+    case forestBreeze
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .rainyStudy: return "雨夜书房"
+        case .oceanMeditation: return "海边冥想"
+        case .cozyCafe: return "炉火咖啡"
+        case .forestBreeze: return "林间清风"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .rainyStudy: return "cloud.moon.rain.fill"
+        case .oceanMeditation: return "water.waves"
+        case .cozyCafe: return "cup.and.saucer.fill"
+        case .forestBreeze: return "leaf.fill"
+        }
+    }
+
+    public var channelMix: [WallsFlowSoundChannel: Double] {
+        switch self {
+        case .rainyStudy:
+            return [.rain: 0.68, .campfire: 0.34]
+        case .oceanMeditation:
+            return [.waves: 0.72, .wind: 0.30]
+        case .cozyCafe:
+            return [.cafe: 0.62, .campfire: 0.42]
+        case .forestBreeze:
+            return [.wind: 0.68, .rain: 0.28]
+        }
+    }
+}
+
 @MainActor
 @Observable
 public final class WallsFlowAmbientAudio {
@@ -83,10 +134,12 @@ public final class WallsFlowAmbientAudio {
     public private(set) var downloadingChannels: Set<WallsFlowSoundChannel> = []
     public private(set) var cachedChannels: Set<WallsFlowSoundChannel> = []
     public private(set) var customTrackName: String? = nil
+    public private(set) var selectedPreset: WallsFlowSoundPreset? = nil
+    public var masterVolume: Double = 0.85
     public var lastError: String? = nil
 
     public var volumes: [WallsFlowSoundChannel: Double] = [
-        .rain: 0.55,
+        .rain: 0.60,
         .waves: 0.0,
         .wind: 0.0,
         .campfire: 0.0,
@@ -94,6 +147,16 @@ public final class WallsFlowAmbientAudio {
         .custom: 0.0
     ]
 
+    /// Remembers each channel's last non-zero mix level so toggling a card off
+    /// and back on restores the user's preferred loudness cleanly.
+    @ObservationIgnored private var rememberedVolumes: [WallsFlowSoundChannel: Double] = [
+        .rain: 0.60,
+        .waves: 0.62,
+        .wind: 0.58,
+        .campfire: 0.55,
+        .cafe: 0.58,
+        .custom: 0.68
+    ]
     @ObservationIgnored private var players: [WallsFlowSoundChannel: AVAudioPlayer] = [:]
     @ObservationIgnored private var downloadTasks: [WallsFlowSoundChannel: Task<Void, Never>] = [:]
     @ObservationIgnored private let defaults: UserDefaults
@@ -115,23 +178,127 @@ public final class WallsFlowAmbientAudio {
         volumes[channel] ?? 0
     }
 
-    public func setVolume(_ value: Double, for channel: WallsFlowSoundChannel) {
+    /// True when the channel is turned on in the current mix (volume > 0.01).
+    public func isChannelEnabled(_ channel: WallsFlowSoundChannel) -> Bool {
+        if channel == .custom && !hasCustomAudio { return false }
+        return (volumes[channel] ?? 0) > 0.01
+    }
+
+    /// True when playback is active AND this channel is contributing sound.
+    public func isChannelActive(_ channel: WallsFlowSoundChannel) -> Bool {
+        isPlaying && isChannelEnabled(channel)
+    }
+
+    public var activeChannelCount: Int {
+        WallsFlowSoundChannel.allCases.filter { isChannelEnabled($0) }.count
+    }
+
+    public func setMasterVolume(_ value: Double) {
         let clamped = max(0, min(1, value))
-        volumes[channel] = clamped
+        masterVolume = clamped
+        for (channel, player) in players {
+            player.volume = effectivePlayerVolume(for: channel)
+        }
+    }
 
-        if !isPlaying { return }
+    private func effectivePlayerVolume(for channel: WallsFlowSoundChannel) -> Float {
+        Float(max(0, min(1, (volumes[channel] ?? 0) * masterVolume)))
+    }
 
-        if clamped <= 0.01 {
-            players[channel]?.stop()
-            players.removeValue(forKey: channel)
-            downloadTasks[channel]?.cancel()
-            downloadTasks.removeValue(forKey: channel)
-            downloadingChannels.remove(channel)
+    /// Tapping a sound channel card toggles it on/off immediately and begins
+    /// playing right away when turned on — eliminating silent mystery sliders.
+    public func toggleChannel(_ channel: WallsFlowSoundChannel) {
+        if channel == .custom && !hasCustomAudio { return }
+        selectedPreset = nil
+        lastError = nil
+
+        if isChannelActive(channel) {
+            // Turn off this channel while remembering its preferred volume
+            let current = volumes[channel] ?? 0
+            if current > 0.05 {
+                rememberedVolumes[channel] = current
+            }
+            volumes[channel] = 0
+            stopChannelPlayer(channel)
             if !hasActiveVolume {
                 isPlaying = false
             }
-        } else if let player = players[channel] {
-            player.volume = Float(clamped)
+        } else {
+            // Turn on this channel and start playback immediately
+            let restored = max(0.25, rememberedVolumes[channel] ?? 0.60)
+            volumes[channel] = (volumes[channel] ?? 0) > 0.05 ? (volumes[channel] ?? restored) : restored
+            if !isPlaying {
+                configureAudioSession()
+                isPlaying = true
+                for other in WallsFlowSoundChannel.allCases where other != channel {
+                    if isChannelEnabled(other) {
+                        ensureChannelPlaying(other)
+                    }
+                }
+            }
+            ensureChannelPlaying(channel)
+        }
+    }
+
+    /// Applies a curated one-tap focus soundscape preset and begins playback immediately.
+    public func applyPreset(_ preset: WallsFlowSoundPreset) {
+        lastError = nil
+        if selectedPreset == preset && isPlaying {
+            stop()
+            return
+        }
+        selectedPreset = preset
+
+        for channel in WallsFlowSoundChannel.builtInChannels {
+            let target = preset.channelMix[channel] ?? 0
+            volumes[channel] = target
+            if target > 0.01 {
+                rememberedVolumes[channel] = target
+            } else {
+                stopChannelPlayer(channel)
+            }
+        }
+        if hasCustomAudio {
+            volumes[.custom] = 0
+            stopChannelPlayer(.custom)
+        }
+
+        configureAudioSession()
+        isPlaying = true
+        for channel in WallsFlowSoundChannel.builtInChannels where (volumes[channel] ?? 0) > 0.01 {
+            if let player = players[channel] {
+                player.volume = effectivePlayerVolume(for: channel)
+                if !player.isPlaying { player.play() }
+            } else {
+                ensureChannelPlaying(channel)
+            }
+        }
+    }
+
+    public func setVolume(_ value: Double, for channel: WallsFlowSoundChannel) {
+        let clamped = max(0, min(1, value))
+        volumes[channel] = clamped
+        selectedPreset = nil
+        if clamped > 0.02 {
+            rememberedVolumes[channel] = clamped
+        }
+
+        if clamped <= 0.01 {
+            stopChannelPlayer(channel)
+            if !hasActiveVolume {
+                isPlaying = false
+            }
+            return
+        }
+
+        // Adjusting any channel's volume above 0% starts playback immediately
+        if !isPlaying {
+            configureAudioSession()
+            isPlaying = true
+        }
+
+        if let player = players[channel] {
+            player.volume = effectivePlayerVolume(for: channel)
             if !player.isPlaying {
                 player.play()
             }
@@ -170,7 +337,7 @@ public final class WallsFlowAmbientAudio {
             stop()
         } else {
             if !hasActiveVolume {
-                volumes[.rain] = 0.55
+                volumes[.rain] = rememberedVolumes[.rain] ?? 0.60
             }
             start()
         }
@@ -233,11 +400,11 @@ public final class WallsFlowAmbientAudio {
             customTrackName = title
             refreshCachedState()
 
-            players[.custom]?.stop()
-            players.removeValue(forKey: .custom)
-            if (volumes[.custom] ?? 0) <= 0.01 {
-                volumes[.custom] = 0.65
-            }
+            stopChannelPlayer(.custom)
+            let customVol = max(0.30, rememberedVolumes[.custom] ?? 0.68)
+            volumes[.custom] = customVol
+            rememberedVolumes[.custom] = customVol
+            selectedPreset = nil
             if !isPlaying {
                 start()
             } else {
@@ -249,8 +416,7 @@ public final class WallsFlowAmbientAudio {
     }
 
     public func removeCustomAudio() {
-        players[.custom]?.stop()
-        players.removeValue(forKey: .custom)
+        stopChannelPlayer(.custom)
         if let old = defaults.string(forKey: Self.customFilenameKey) {
             try? FileManager.default.removeItem(at: Self.soundsDirectory.appendingPathComponent(old))
         }
@@ -265,6 +431,14 @@ public final class WallsFlowAmbientAudio {
     }
 
     // MARK: - Playback & Silent Caching
+
+    private func stopChannelPlayer(_ channel: WallsFlowSoundChannel) {
+        players[channel]?.stop()
+        players.removeValue(forKey: channel)
+        downloadTasks[channel]?.cancel()
+        downloadTasks.removeValue(forKey: channel)
+        downloadingChannels.remove(channel)
+    }
 
     private func localFileURL(for channel: WallsFlowSoundChannel) -> URL? {
         if channel == .custom {
@@ -333,13 +507,12 @@ public final class WallsFlowAmbientAudio {
         do {
             let player = try AVAudioPlayer(contentsOf: url)
             player.numberOfLoops = -1
-            player.volume = Float(volumes[channel] ?? 0.5)
+            player.volume = effectivePlayerVolume(for: channel)
             player.prepareToPlay()
             player.play()
             players[channel] = player
             lastError = nil
         } catch {
-            // Corrupt partial cache file: remove so next attempt re-downloads cleanly.
             if channel != .custom {
                 try? FileManager.default.removeItem(at: url)
                 refreshCachedState()

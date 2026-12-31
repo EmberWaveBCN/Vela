@@ -366,18 +366,20 @@ struct EdgeSwipeBackSurfaceModifier: ViewModifier {
 
         content
             .background(alignment: .leading) {
-                LinearGradient(
-                    colors: [
-                        Color.clear,
-                        Color.black.opacity(shadowOpacity)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: shadowOpacity > 0 ? 26 : 0)
-                .offset(x: shadowOpacity > 0 ? -26 : 0)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
+                if shadowOpacity > 0.001 {
+                    LinearGradient(
+                        colors: [
+                            Color.clear,
+                            Color.black.opacity(shadowOpacity)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 26)
+                    .offset(x: -26)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                }
             }
             // Render-time visual transform rather than layout-level `.scaleEffect`
             // / `.offset`: non-identity layout transforms drop SwiftUI safe-area

@@ -90,6 +90,17 @@ struct BookmarksBarView: View {
         return !flattened(env.bookmarks.children(of: rootId), parentId: rootId).nodes.isEmpty
     }
 
+    /// Top bookmarks bar hides automatically while viewing the WallsFlow live
+    /// homepage so the full-bleed wallpaper and widgets remain unobstructed,
+    /// then reappears automatically when browsing web pages.
+    nonisolated static func shouldHideForHomeSurface(
+        isHomeSurface: Bool,
+        usesCustomHome: Bool,
+        usesWallsFlowHome: Bool
+    ) -> Bool {
+        isHomeSurface && !usesCustomHome && usesWallsFlowHome
+    }
+
     private static func flattened(
         _ items: [BookmarkTreeItem],
         parentId: String?
@@ -122,7 +133,10 @@ struct BookmarksBarView: View {
             EmptyView()
         } else {
             bar
-                .frame(height: isHidden ? 0 : 36)
+                .frame(height: isHidden ? 0 : 36, alignment: .top)
+                .mask {
+                    Rectangle().padding(.bottom, isHidden ? 0 : -14)
+                }
                 .opacity(isHidden ? 0 : 1)
                 .allowsHitTesting(!isHidden)
                 .overlay(alignment: .topLeading) {

@@ -292,6 +292,17 @@ extension BrowserShellView {
         return activeFailure ? .error : .page
     }
 
+    /// Whether the active tab is currently displaying the WallsFlow live
+    /// homepage (rather than a webpage, error screen, or custom HTML homepage).
+    var isShowingWallsFlowHome: Bool {
+        let isPrivate = activeTab?.privacyMode == .private
+        return BookmarksBarView.shouldHideForHomeSurface(
+            isHomeSurface: baseSurface == .home && novelSession == nil,
+            usesCustomHome: env.settings.customHome.isCustomActive(isPrivate: isPrivate),
+            usesWallsFlowHome: WallsFlowStore.shared.preferences.useWallsFlowHome
+        )
+    }
+
     /// What the shell is actually showing, including the reader.
     ///
     /// This is the value the surface transition animates on. It is derived

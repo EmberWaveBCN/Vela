@@ -16,6 +16,7 @@ import CoreTransferable
 import Observation
 import PhotosUI
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 // MARK: - PhotosPicker Video Transferable
@@ -82,42 +83,68 @@ extension View {
     }
 }
 
-// MARK: - Ambient Soundscape Mixer Popover / Sheet
+// MARK: - Ambient Soundscape Mixer Popover / Sheet (Presets + Toggle Cards)
 
 struct WallsFlowSoundPopover: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let audio: WallsFlowAmbientAudio
     let glassPalette: WallsFlowGlassPalette
+    var isLightTheme: Bool = false
 
     @State private var showAudioImporter = false
+
+    private var statusSummary: String {
+        if !audio.isPlaying {
+            return "点击情景或声道卡片即可开始播放"
+        }
+        let activeCount = WallsFlowSoundChannel.allCases.filter { audio.isChannelActive($0) }.count
+        if let preset = audio.selectedPreset {
+            return "正在播放「\(preset.displayName)」· \(activeCount) 个声道"
+        }
+        return "播放中 · \(max(1, activeCount)) 个声道混音"
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Label("专注自然声", systemImage: "music.note")
-                        .font(.system(size: 15, weight: .semibold))
-                    Spacer()
+                // Header with clear status & master Play/Stop button
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Image(systemName: audio.isPlaying ? "waveform" : "music.note")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(audio.isPlaying ? glassPalette.tintColor : .primary)
+                            Text("专注自然声")
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                        Text(statusSummary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 6)
+
                     Button {
-                        audio.togglePlay()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            audio.togglePlay()
+                        }
                     } label: {
-                        Label(audio.isPlaying ? "停止" : "播放", systemImage: audio.isPlaying ? "stop.fill" : "play.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(audio.isPlaying ? .white : .primary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(
-                                Capsule()
-                                    .fill(audio.isPlaying ? glassPalette.tintColor : Color.primary.opacity(0.08))
-                            )
+                        Label(
+                            audio.isPlaying ? "停止" : "播放",
+                            systemImage: audio.isPlaying ? "stop.fill" : "play.fill"
+                        )
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(audio.isPlaying ? .white : .primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule()
+                                .fill(audio.isPlaying ? glassPalette.tintColor : Color.primary.opacity(0.08))
+                        )
                     }
                     .buttonStyle(.plain)
                 }
-
-                Text("精选真实自然实录，首次播放自动缓存到本地，可自由混音或导入本地音频。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
 
                 if let error = audio.lastError {
                     Text(error)
@@ -125,46 +152,131 @@ struct WallsFlowSoundPopover: View {
                         .foregroundStyle(.red)
                 }
 
-                VStack(spacing: 12) {
-                    ForEach(WallsFlowSoundChannel.builtInChannels) { channel in
-                        channelRow(channel, title: channel.displayName)
-                    }
+                // Section 1: One-tap curated ambient presets
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("一键氛围场景")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
 
-                    if audio.hasCustomAudio {
-                        Divider()
-                        HStack(spacing: 6) {
-                            channelRow(.custom, title: audio.customTrackName ?? "本地音频")
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(WallsFlowSoundPreset.allCases) { preset in
+                            let selected = audio.isPlaying && audio.selectedPreset == preset
                             Button {
-                                audio.removeCustomAudio()
+                                withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                    audio.applyPreset(preset)
+                                }
                             } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 24, height: 24)
+                                HStack(spacing: 7) {
+                                    Image(systemName: preset.symbolName)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(selected ? .white : glassPalette.tintColor)
+                                        .frame(width: 22)
+                                    Text(preset.displayName)
+                                        .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                                        .foregroundStyle(selected ? .white : .primary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                    if selected {
+                                        Image(systemName: "waveform")
+                                            .font(.system(size: 10.5, weight: .bold))
+                                            .foregroundStyle(.white.opacity(0.92))
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 9)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .fill(selected ? glassPalette.tintColor : Color.primary.opacity(0.06))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .strokeBorder(
+                                            selected ? Color.white.opacity(0.26) : Color.primary.opacity(0.08),
+                                            lineWidth: 0.75
+                                        )
+                                )
                             }
                             .buttonStyle(.plain)
-                            .help("移除自定义音频")
                         }
                     }
                 }
 
-                Divider()
+                // Section 2: Clickable sound channel cards (volume slider unfolds ONLY when enabled)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("自由组合声道（点按开启，再微调音量）")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
 
+                    VStack(spacing: 8) {
+                        ForEach(WallsFlowSoundChannel.builtInChannels) { channel in
+                            channelCard(channel, title: channel.displayName, subtitle: channel.subtitle, removable: false)
+                        }
+
+                        if audio.hasCustomAudio {
+                            channelCard(
+                                .custom,
+                                title: audio.customTrackName ?? "本地音频",
+                                subtitle: "自定义循环音源",
+                                removable: true
+                            )
+                        }
+                    }
+                }
+
+                // Section 3: Explicit Global Master Volume Control
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: audio.masterVolume <= 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(glassPalette.tintColor)
+                        Text("全局总音量")
+                            .font(.system(size: 12, weight: .semibold))
+                        Spacer()
+                        Text("\(Int((audio.masterVolume * 100).rounded()))%")
+                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+
+                    HStack(spacing: 8) {
+                        Image(systemName: "speaker.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                        Slider(
+                            value: Binding(
+                                get: { audio.masterVolume },
+                                set: { audio.setMasterVolume($0) }
+                            ),
+                            in: 0...1
+                        )
+                        .tint(glassPalette.tintColor)
+                        Image(systemName: "speaker.wave.3.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(11)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                // Section 4: Local audio import
                 Button {
                     showAudioImporter = true
                 } label: {
-                    Label("导入本地音频（MP3 / M4A / WAV）", systemImage: "waveform.badge.plus")
+                    Label("导入本地音频（MP3 / M4A / WAV / AAC）", systemImage: "waveform.badge.plus")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(glassPalette.tintColor)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(glassPalette.tintColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .padding(.vertical, 9)
+                        .background(glassPalette.tintColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
             }
-            .padding(18)
+            .padding(16)
         }
-        .frame(width: horizontalSizeClass == .compact ? nil : 326)
+        .frame(
+            width: horizontalSizeClass == .compact ? nil : 346,
+            maxHeight: horizontalSizeClass == .compact ? nil : 520
+        )
+        .preferredColorScheme(isLightTheme ? .light : .dark)
         .fileImporter(
             isPresented: $showAudioImporter,
             allowedContentTypes: [.audio, .mp3, .mpeg4Audio, .wav],
@@ -176,62 +288,162 @@ struct WallsFlowSoundPopover: View {
         }
     }
 
-    private func channelRow(_ channel: WallsFlowSoundChannel, title: String) -> some View {
-        let vol = Binding<Double>(
+    private func channelCard(
+        _ channel: WallsFlowSoundChannel,
+        title: String,
+        subtitle: String,
+        removable: Bool
+    ) -> some View {
+        let isActive = audio.isChannelActive(channel)
+        let downloading = audio.isDownloading(channel)
+        let cached = audio.isCached(channel)
+        let currentVol = audio.volume(for: channel)
+        let volBinding = Binding<Double>(
             get: { audio.volume(for: channel) },
             set: { audio.setVolume($0, for: channel) }
         )
-        let downloading = audio.isDownloading(channel)
-        let cached = audio.isCached(channel)
-        return HStack(spacing: 8) {
-            ZStack {
-                if downloading {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: channel.symbolName)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(vol.wrappedValue > 0.01 ? glassPalette.tintColor : .secondary)
+
+        return VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        audio.toggleChannel(channel)
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(isActive ? glassPalette.tintColor : Color.primary.opacity(0.08))
+                                .frame(width: 34, height: 34)
+                            if downloading {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .tint(isActive ? .white : glassPalette.tintColor)
+                            } else {
+                                Image(systemName: channel.symbolName)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(isActive ? .white : .secondary)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 5) {
+                                Text(title)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if cached && !downloading {
+                                    Text("已缓存")
+                                        .font(.system(size: 9, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Color.primary.opacity(0.07), in: Capsule())
+                                }
+                            }
+                            Text(
+                                downloading
+                                    ? "正在下载自然音源…"
+                                    : (isActive ? "播放中 · 声道音量 \(Int((currentVol * 100).rounded()))%" : subtitle)
+                            )
+                            .font(.system(size: 11))
+                            .foregroundStyle(isActive ? glassPalette.tintColor : .secondary)
+                            .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 4)
+
+                        // Clear ON/OFF pill indicator
+                        Text(isActive ? "开启" : "关闭")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(isActive ? .white : .secondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule()
+                                    .fill(isActive ? glassPalette.tintColor : Color.primary.opacity(0.08))
+                            )
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if removable {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            audio.removeCustomAudio()
+                        }
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(.plain)
+                    .help("移除本地音频")
                 }
             }
-            .frame(width: 22)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .lineLimit(1)
-                if downloading {
-                    Text("下载缓存中…")
-                        .font(.system(size: 9.5))
+            // Unfold an explicit, clearly labeled volume bar ONLY for active channels
+            if isActive {
+                HStack(spacing: 8) {
+                    Image(systemName: "speaker.wave.1.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(glassPalette.tintColor)
+                    Text("音量")
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
-                } else if cached {
-                    Text("已缓存")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.secondary.opacity(0.7))
+                    Slider(value: volBinding, in: 0.05...1.0)
+                        .tint(glassPalette.tintColor)
+                    Text("\(Int((currentVol * 100).rounded()))%")
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, alignment: .trailing)
                 }
+                .padding(.top, 2)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            .frame(width: 66, alignment: .leading)
-
-            Slider(value: vol, in: 0...1)
-                .tint(glassPalette.tintColor)
-
-            Text("\(Int((vol.wrappedValue * 100).rounded()))%")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 34, alignment: .trailing)
         }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isActive ? glassPalette.tintColor.opacity(0.11) : Color.primary.opacity(0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(
+                    isActive ? glassPalette.tintColor.opacity(0.45) : Color.primary.opacity(0.07),
+                    lineWidth: isActive ? 1.0 : 0.7
+                )
+        )
     }
 }
 
-// MARK: - To-Do & Quick Notes Popover / Sheet
+// MARK: - To-Do & Multi-Note Quick Notes Popover / Sheet
 
 struct WallsFlowNotesPopover: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let store: WallsFlowStore
     let glassPalette: WallsFlowGlassPalette
+    var isLightTheme: Bool = false
 
     @State private var tab: Int = 0
     @State private var draftTodo: String = ""
+
+    // Isolated local editor state so typing NEVER re-renders WallsFlowHomeView
+    // or drops keyboard focus inside iPad/Mac popovers and iPhone sheets.
+    @State private var selectedNoteId: String = ""
+    @State private var draftTitle: String = ""
+    @State private var draftContent: String = ""
+    @State private var isDirty: Bool = false
+    @State private var copiedFeedback: Bool = false
+    @State private var saveDebounceTask: Task<Void, Never>? = nil
+    @FocusState private var isNoteBodyFocused: Bool
+
+    private var activeNote: WallsFlowQuickNoteItem? {
+        store.sortedQuickNotes.first { $0.id == selectedNoteId } ?? store.sortedQuickNotes.first
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -249,9 +461,25 @@ struct WallsFlowNotesPopover: View {
         }
         .padding(16)
         .frame(
-            width: horizontalSizeClass == .compact ? nil : 316,
-            height: horizontalSizeClass == .compact ? nil : 350
+            width: horizontalSizeClass == .compact ? nil : 352,
+            height: horizontalSizeClass == .compact ? nil : 426
         )
+        .preferredColorScheme(isLightTheme ? .light : .dark)
+        .onAppear {
+            loadInitialNoteIfNeeded()
+        }
+        .onChange(of: tab) { oldTab, newTab in
+            if oldTab == 1 {
+                flushNoteDraft()
+            } else if newTab == 1 {
+                loadInitialNoteIfNeeded()
+            }
+        }
+        .onDisappear {
+            saveDebounceTask?.cancel()
+            saveDebounceTask = nil
+            flushNoteDraft()
+        }
     }
 
     private var todoTab: some View {
@@ -341,22 +569,254 @@ struct WallsFlowNotesPopover: View {
     }
 
     private var noteTab: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            TextEditor(
-                text: Binding(
-                    get: { store.preferences.quickNote },
-                    set: { store.preferences.quickNote = $0 }
-                )
-            )
-            .font(.system(size: 13))
-            .scrollContentBackground(.hidden)
-            .padding(8)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        let notes = store.sortedQuickNotes
+        let currentPinned = activeNote?.isPinned ?? false
 
-            Text("内容自动保存在本地，重启浏览器不丢失。")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+        return VStack(alignment: .leading, spacing: 10) {
+            // Multi-note pill switcher + "+ 新建" button
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    Button {
+                        createNewNote()
+                    } label: {
+                        Label("新建", systemImage: "plus")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(glassPalette.tintColor)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(glassPalette.tintColor.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("新建一条快捷便签")
+
+                    ForEach(notes) { note in
+                        let selected = note.id == selectedNoteId
+                        Button {
+                            selectNote(note)
+                        } label: {
+                            HStack(spacing: 4) {
+                                if note.isPinned {
+                                    Image(systemName: "pin.fill")
+                                        .font(.system(size: 9))
+                                }
+                                Text(note.displayTitle)
+                                    .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(selected ? .white : .primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule()
+                                    .fill(selected ? glassPalette.tintColor : Color.primary.opacity(0.07))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            // Title input + quick pin/copy/delete bar
+            HStack(spacing: 6) {
+                TextField("便签标题（可选）", text: $draftTitle)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .onChange(of: draftTitle) { _, _ in
+                        markDirtyAndScheduleSave()
+                    }
+
+                Button {
+                    flushNoteDraft()
+                    if !selectedNoteId.isEmpty {
+                        store.togglePinQuickNote(id: selectedNoteId)
+                    }
+                } label: {
+                    Image(systemName: currentPinned ? "pin.fill" : "pin")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(currentPinned ? .white : .secondary)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(currentPinned ? glassPalette.tintColor : Color.primary.opacity(0.06))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(currentPinned ? "取消置顶便签" : "置顶该便签")
+
+                Button {
+                    UIPasteboard.general.string = draftContent
+                    copiedFeedback = true
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1.4))
+                        copiedFeedback = false
+                    }
+                } label: {
+                    Image(systemName: copiedFeedback ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(copiedFeedback ? glassPalette.tintColor : .secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(draftContent.isEmpty)
+                .help("复制便签内容")
+
+                Button {
+                    deleteOrClearCurrentNote()
+                } label: {
+                    Image(systemName: notes.count > 1 ? "trash" : "eraser")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help(notes.count > 1 ? "删除当前便签" : "清空当前便签")
+            }
+
+            // Focusable multi-line editor with visible placeholder & focus border
+            ZStack(alignment: .topLeading) {
+                if draftContent.isEmpty {
+                    Text("在这里输入便签内容、灵感或临时链接…")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary.opacity(0.75))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 14)
+                        .allowsHitTesting(false)
+                }
+
+                TextEditor(text: $draftContent)
+                    .focused($isNoteBodyFocused)
+                    .font(.system(size: 13))
+                    .scrollContentBackground(.hidden)
+                    .padding(6)
+                    .frame(minHeight: 168, maxHeight: .infinity)
+                    .onChange(of: draftContent) { _, _ in
+                        markDirtyAndScheduleSave()
+                    }
+            }
+            .frame(maxWidth: .infinity, minHeight: 174, maxHeight: .infinity)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(
+                        isNoteBodyFocused ? glassPalette.tintColor.opacity(0.70) : Color.primary.opacity(0.09),
+                        lineWidth: isNoteBodyFocused ? 1.2 : 0.8
+                    )
+                    .allowsHitTesting(false)
+            )
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    if !isNoteBodyFocused {
+                        isNoteBodyFocused = true
+                    }
+                }
+            )
+
+            // Footer: live character count & explicit save/saved indicator
+            HStack(spacing: 8) {
+                Text("\(draftContent.count) 字")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                if isDirty {
+                    Button {
+                        flushNoteDraft()
+                    } label: {
+                        Label("保存", systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(glassPalette.tintColor, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Label("已自动保存", systemImage: "checkmark.circle")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
+    }
+
+    private func loadInitialNoteIfNeeded() {
+        let note = store.ensureInitialQuickNote()
+        if selectedNoteId.isEmpty || !store.preferences.quickNotes.contains(where: { $0.id == selectedNoteId }) {
+            selectedNoteId = note.id
+            draftTitle = note.title
+            draftContent = note.content
+            isDirty = false
+        }
+    }
+
+    private func selectNote(_ note: WallsFlowQuickNoteItem) {
+        guard note.id != selectedNoteId else { return }
+        flushNoteDraft()
+        selectedNoteId = note.id
+        draftTitle = note.title
+        draftContent = note.content
+        isDirty = false
+    }
+
+    private func createNewNote() {
+        flushNoteDraft()
+        let created = store.createQuickNote()
+        selectedNoteId = created.id
+        draftTitle = ""
+        draftContent = ""
+        isDirty = false
+        isNoteBodyFocused = true
+    }
+
+    private func deleteOrClearCurrentNote() {
+        saveDebounceTask?.cancel()
+        saveDebounceTask = nil
+        if store.preferences.quickNotes.count > 1, !selectedNoteId.isEmpty {
+            store.removeQuickNote(id: selectedNoteId)
+            let next = store.ensureInitialQuickNote()
+            selectedNoteId = next.id
+            draftTitle = next.title
+            draftContent = next.content
+            isDirty = false
+        } else {
+            draftTitle = ""
+            draftContent = ""
+            if !selectedNoteId.isEmpty {
+                store.updateQuickNote(id: selectedNoteId, title: "", content: "")
+            }
+            isDirty = false
+        }
+    }
+
+    private func markDirtyAndScheduleSave() {
+        isDirty = true
+        saveDebounceTask?.cancel()
+        let targetId = selectedNoteId
+        let titleSnapshot = draftTitle
+        let contentSnapshot = draftContent
+        saveDebounceTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            guard targetId == selectedNoteId else { return }
+            store.updateQuickNote(id: targetId, title: titleSnapshot, content: contentSnapshot)
+            if draftTitle == titleSnapshot && draftContent == contentSnapshot {
+                isDirty = false
+            }
+        }
+    }
+
+    private func flushNoteDraft() {
+        saveDebounceTask?.cancel()
+        saveDebounceTask = nil
+        guard !selectedNoteId.isEmpty else { return }
+        store.updateQuickNote(id: selectedNoteId, title: draftTitle, content: draftContent)
+        isDirty = false
     }
 
     private func submitTodo() {
@@ -392,31 +852,32 @@ struct WallsFlowRightDrawer: View {
     private var tint: Color { store.preferences.glassPalette.tintColor }
 
     private var primaryInk: Color {
-        isLightTheme ? Color(red: 0.11, green: 0.13, blue: 0.17) : .white
+        isLightTheme ? Color(red: 0.10, green: 0.13, blue: 0.18) : .white
     }
 
     private var secondaryInk: Color {
-        isLightTheme ? Color(red: 0.11, green: 0.13, blue: 0.17).opacity(0.58) : Color.white.opacity(0.58)
+        isLightTheme ? Color(red: 0.10, green: 0.13, blue: 0.18).opacity(0.64) : Color.white.opacity(0.68)
     }
 
     private var cardFill: Color {
-        isLightTheme ? Color.white.opacity(0.72) : Color.white.opacity(0.06)
+        isLightTheme ? Color.white.opacity(0.34) : Color.white.opacity(0.08)
     }
 
     private var cardStroke: Color {
-        isLightTheme ? Color.black.opacity(0.08) : Color.white.opacity(0.10)
+        isLightTheme ? Color.white.opacity(0.55) : Color.white.opacity(0.14)
     }
 
     private var subtleFill: Color {
-        isLightTheme ? Color.black.opacity(0.05) : Color.white.opacity(0.08)
+        isLightTheme ? Color.black.opacity(0.06) : Color.white.opacity(0.10)
     }
 
     private var dividerColor: Color {
-        isLightTheme ? Color.black.opacity(0.08) : Color.white.opacity(0.09)
+        isLightTheme ? Color.black.opacity(0.09) : Color.white.opacity(0.12)
     }
 
     var body: some View {
         let _ = settings.appLanguage
+        let drawerShape = RoundedRectangle(cornerRadius: BrowserRadius.floating, style: .continuous)
 
         VStack(spacing: 0) {
             // Refined Header with Close button
@@ -431,7 +892,7 @@ struct WallsFlowRightDrawer: View {
                             .foregroundStyle(tint)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(tint.opacity(0.14), in: Capsule())
+                            .background(tint.opacity(0.16), in: Capsule())
                     }
                     Text("Vela 动态主页控制台")
                         .font(.system(size: 11, weight: .medium))
@@ -467,7 +928,7 @@ struct WallsFlowRightDrawer: View {
 
             Rectangle()
                 .fill(dividerColor)
-                .frame(height: 0.7)
+                .frame(height: 0.6)
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
@@ -480,21 +941,15 @@ struct WallsFlowRightDrawer: View {
                 .padding(16)
             }
         }
-        .background {
-            ZStack {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                Rectangle()
-                    .fill(isLightTheme
-                        ? Color(red: 0.95, green: 0.96, blue: 0.98).opacity(0.84)
-                        : Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.90))
-            }
-        }
-        .overlay(alignment: .leading) {
-            Rectangle()
-                .fill(dividerColor)
-                .frame(width: 0.8)
-        }
+        .clipShape(drawerShape)
+        .browserFloatingChrome(
+            radius: BrowserRadius.floating,
+            material: .thinMaterial,
+            tintStrength: 0.20,
+            elevation: .floating,
+            interactive: false
+        )
+        .luminousSheen(shape: drawerShape)
         .environment(\.colorScheme, isLightTheme ? .light : .dark)
         .onAppear {
             draftCity = store.preferences.weatherCity

@@ -33,6 +33,7 @@ struct BrowserSidebarView: View {
     @State private var searchQuery = ""
     @State private var isSearching = false
     @FocusState private var searchFocused: Bool
+    @Namespace private var sidebarSelectionNamespace
 
     private var tabs: [BrowserTabState] {
         mode == .private ? env.tabManager.privateTabs : env.tabManager.regularTabs
@@ -226,12 +227,18 @@ struct BrowserSidebarView: View {
                 } else {
                     ForEach(visibleTabs) { tab in
                         tabRow(tab)
+                            .transition(.asymmetric(
+                                insertion: .scale(scale: 0.94, anchor: .top).combined(with: .opacity),
+                                removal: .scale(scale: 0.92, anchor: .center).combined(with: .opacity)
+                            ))
                     }
                 }
             }
             .padding(.horizontal, 8)
             .padding(.top, 4)
             .padding(.bottom, 12)
+            .animation(BrowserMotion.tabStripGlide(reduceMotion), value: visibleTabs.map(\.id))
+            .animation(BrowserMotion.tabStripGlide(reduceMotion), value: env.tabManager.activeTabId)
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
@@ -328,10 +335,17 @@ struct BrowserSidebarView: View {
             .opacity(isActive ? 0.9 : 0.45)
         }
         .padding(.trailing, 5)
-        .background(
-            isActive ? palette.rowHighlight : Color.clear,
-            in: RoundedRectangle(cornerRadius: BrowserRadius.chip, style: .continuous)
-        )
+        .background {
+            if isActive {
+                RoundedRectangle(cornerRadius: BrowserRadius.chip + 2, style: .continuous)
+                    .fill(palette.rowHighlight)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: BrowserRadius.chip + 2, style: .continuous)
+                            .strokeBorder(palette.accent.opacity(0.24), lineWidth: 0.7)
+                    }
+                    .matchedGeometryEffect(id: "sidebar-active-bg", in: sidebarSelectionNamespace)
+            }
+        }
         .overlay(alignment: .leading) {
             if isActive {
                 Capsule()
@@ -339,6 +353,7 @@ struct BrowserSidebarView: View {
                     .frame(width: 3, height: 18)
                     .offset(x: 3)
                     .allowsHitTesting(false)
+                    .matchedGeometryEffect(id: "sidebar-active-bar", in: sidebarSelectionNamespace)
             }
         }
         .privacySensitive(tab.privacyMode == .private)

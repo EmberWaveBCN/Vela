@@ -285,12 +285,13 @@ extension WebPageScripts {
       var lastTap = { target: null, at: 0 };
 
       function rememberTap(event) {
+        if (!anyFilmActive()) { return; }
         lastTap.target = deepestTarget(event);
         lastTap.at = Date.now();
       }
 
-      document.addEventListener('touchstart', rememberTap, true);
-      document.addEventListener('pointerdown', rememberTap, true);
+      document.addEventListener('touchstart', rememberTap, { capture: true, passive: true });
+      document.addEventListener('pointerdown', rememberTap, { capture: true, passive: true });
 
       function tapLandedOn(field) {
         var target = lastTap.target;

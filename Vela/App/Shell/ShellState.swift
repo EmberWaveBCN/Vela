@@ -106,8 +106,9 @@ final class ShellState {
     var homePreviewTabId: String?
     /// Live window-space frame of the fullscreen web viewport (including
     /// status-bar protection when enabled), used as the pixel-accurate anchor
-    /// for bidirectional Hero overview transitions.
-    var tabOverviewViewportFrame: CGRect = .zero
+    /// for bidirectional Hero overview transitions. Kept out of `@Observable`
+    /// tracking so layout measurements never invalidate the shell during scroll.
+    @ObservationIgnored var tabOverviewViewportFrame: CGRect = .zero
     /// Active Hero transition overlay flying between fullscreen and a card.
     var tabOverviewHero: TabOverviewHeroState?
     /// Opacity of the overview backdrop, header, dock, and non-hero cards

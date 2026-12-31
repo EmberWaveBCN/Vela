@@ -42,6 +42,8 @@ struct WallsFlowHomeView: View {
     @State private var draftMessage: String = ""
     @State private var isDropTargeted: Bool = false
     @State private var isDrawerOpen: Bool = false
+    @State private var isDrawerMounted: Bool = false
+    @State private var drawerProgress: CGFloat = 0
 
     @State private var showSoundPopover = false
     @State private var showNotesPopover = false
@@ -103,24 +105,54 @@ struct WallsFlowHomeView: View {
     }
 
     private var glassFillColor: Color {
-        isLightTheme ? Color.white.opacity(0.46) : Color.black.opacity(0.36)
+        isLightTheme ? Color.white.opacity(0.22) : Color.black.opacity(0.20)
     }
 
     private var glassBorderColor: Color {
-        isLightTheme ? Color.white.opacity(0.76) : Color.white.opacity(0.18)
+        isLightTheme ? Color.white.opacity(0.68) : Color.white.opacity(0.22)
     }
 
     private var uncompletedTodoCount: Int {
         prefs.todos.filter { !$0.isCompleted }.count
     }
 
+    private func setDrawerOpen(_ open: Bool) {
+        dismissSearchFocus()
+        isDrawerOpen = open
+        if open {
+            if !isDrawerMounted {
+                isDrawerMounted = true
+                DispatchQueue.main.async {
+                    guard isDrawerOpen else { return }
+                    withAnimation(.spring(response: 0.40, dampingFraction: 0.86)) {
+                        drawerProgress = 1
+                    }
+                }
+            } else {
+                withAnimation(.spring(response: 0.40, dampingFraction: 0.86)) {
+                    drawerProgress = 1
+                }
+            }
+        } else {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+                drawerProgress = 0
+            } completion: {
+                if !isDrawerOpen {
+                    isDrawerMounted = false
+                    physicsController.updateSidebarObstacle(nil)
+                }
+            }
+        }
+    }
+
     var body: some View {
         let _ = settings.appLanguage
 
         GeometryReader { viewport in
+            let drawerInset: CGFloat = isCompact ? 10 : 12
             let drawerWidth: CGFloat = isCompact
-                ? min(334, viewport.size.width * 0.88)
-                : 336
+                ? min(326, max(260, viewport.size.width - drawerInset * 2 - 20))
+                : min(344, max(300, viewport.size.width * 0.34))
 
             ZStack {
                 // Layer 1: Viewport-clamped full-bleed / smart-fit wallpaper
@@ -137,96 +169,80 @@ struct WallsFlowHomeView: View {
                     isPrivate: isPrivate
                 )
 
-                // Layer 2: Main interactive WallsFlow dashboard + Desktop drawer
-                HStack(spacing: 0) {
-                    ZStack {
-                        mainCanvasContent
+                // Layer 2 & 3: Full-viewport interactive dashboard + non-resizing four-season physics
+                // Keeping the canvas full-viewport when the floating sidebar slides out ensures
+                // existing snow/leaves on the clock, search bar, dock, and floor NEVER reset;
+                // instead the sidebar's leading edge drives a real-time snowplow sweep!
+                ZStack {
+                    mainCanvasContent
 
-                        // Layer 3: Four-season physics & true contour accumulation overlay
-                        if !isPrivate, prefs.particleEffect != .none {
-                            WallsFlowPhysicsOverlay(
-                                effect: prefs.particleEffect,
-                                intensity: prefs.particleIntensity,
-                                isPaused: prefs.isAnimationPaused,
-                                isLightTheme: isLightTheme,
-                                colliders: snowColliders,
-                                resetToken: store.accumulationResetToken,
-                                controller: physicsController
-                            )
-                            .ignoresSafeArea(edges: .bottom)
-                        }
-
-                        // Compact backdrop tap target when drawer is open on iPhone
-                        if isDrawerOpen && isCompact {
-                            Color.black.opacity(0.32)
-                                .ignoresSafeArea()
-                                .onTapGesture {
-                                    dismissSearchFocus()
-                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                                        isDrawerOpen = false
-                                    }
-                                }
-                                .transition(.opacity)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .coordinateSpace(name: canvasCoordinateSpace)
-                    .onContinuousHover(coordinateSpace: .named(canvasCoordinateSpace)) { phase in
-                        guard !isPrivate, prefs.particleEffect != .none else { return }
-                        switch phase {
-                        case let .active(location):
-                            let now = ProcessInfo.processInfo.systemUptime
-                            let velocity: CGVector
-                            if let prev = lastHoverPoint {
-                                let dt = max(0.008, now - lastHoverTime)
-                                velocity = CGVector(
-                                    dx: (location.x - prev.x) / dt,
-                                    dy: (location.y - prev.y) / dt
-                                )
-                            } else {
-                                velocity = .zero
-                            }
-                            lastHoverPoint = location
-                            lastHoverTime = now
-                            physicsController.enqueueBrush(at: location, velocity: velocity)
-                        case .ended:
-                            lastHoverPoint = nil
-                        }
-                    }
-                    .onPreferenceChange(WallsFlowColliderPreferenceKey.self) { next in
-                        if next != snowColliders {
-                            snowColliders = next
-                        }
-                    }
-
-                    // Desktop/iPad side-by-side right settings drawer
-                    if isDrawerOpen && !isCompact && !isPrivate {
-                        WallsFlowRightDrawer(
-                            settings: settings,
-                            store: store,
-                            timer: timer,
-                            weather: weather,
+                    if !isPrivate, prefs.particleEffect != .none {
+                        WallsFlowPhysicsOverlay(
+                            effect: prefs.particleEffect,
+                            intensity: prefs.particleIntensity,
+                            isPaused: prefs.isAnimationPaused,
                             isLightTheme: isLightTheme,
-                            onRequestFileImport: { showMediaImporter = true },
-                            onNavigateURL: { url in
-                                dismissSearchFocus()
-                                onNavigate(url)
-                            },
-                            onOpenStudyHistory: { showStudyHistory = true },
-                            onOpenBrowserAppearance: onOpenAppearanceSettings,
-                            onClose: {
-                                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                                    isDrawerOpen = false
-                                }
-                            }
+                            colliders: snowColliders,
+                            resetToken: store.accumulationResetToken,
+                            controller: physicsController
                         )
-                        .frame(width: drawerWidth)
-                        .transition(.move(edge: .trailing))
+                        .ignoresSafeArea(edges: .bottom)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .coordinateSpace(name: canvasCoordinateSpace)
+                .onContinuousHover(coordinateSpace: .named(canvasCoordinateSpace)) { phase in
+                    guard !isPrivate, prefs.particleEffect != .none else { return }
+                    switch phase {
+                    case let .active(location):
+                        let now = ProcessInfo.processInfo.systemUptime
+                        let velocity: CGVector
+                        if let prev = lastHoverPoint {
+                            let dt = max(0.008, now - lastHoverTime)
+                            velocity = CGVector(
+                                dx: (location.x - prev.x) / dt,
+                                dy: (location.y - prev.y) / dt
+                            )
+                        } else {
+                            velocity = .zero
+                        }
+                        lastHoverPoint = location
+                        lastHoverTime = now
+                        physicsController.enqueueBrush(at: location, velocity: velocity)
+                    case .ended:
+                        lastHoverPoint = nil
+                    }
+                }
+                .onPreferenceChange(WallsFlowColliderPreferenceKey.self) { next in
+                    if next != snowColliders {
+                        snowColliders = next
+                    }
+                }
+                .modifier(
+                    SidebarSnowplowReporter(
+                        progress: drawerProgress,
+                        drawerWidth: drawerWidth,
+                        inset: drawerInset,
+                        canvasSize: viewport.size,
+                        controller: physicsController
+                    )
+                )
 
-                // iPhone overlay sliding right drawer
-                if isDrawerOpen && isCompact && !isPrivate {
+                // Layer 4: Tap-outside dismiss scrim for floating drawer
+                if isDrawerMounted && !isPrivate {
+                    Color.black
+                        .opacity(Double(drawerProgress) * (isCompact ? 0.26 : 0.08))
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            setDrawerOpen(false)
+                        }
+                        .allowsHitTesting(isDrawerOpen)
+                        .zIndex(10)
+                }
+
+                // Layer 5: Floating rounded Liquid Glass right settings sidebar (unified across iPhone/iPad/Mac)
+                if !isPrivate && isDrawerMounted {
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
                         WallsFlowRightDrawer(
@@ -242,15 +258,16 @@ struct WallsFlowHomeView: View {
                             },
                             onOpenStudyHistory: { showStudyHistory = true },
                             onOpenBrowserAppearance: onOpenAppearanceSettings,
-                            onClose: {
-                                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                                    isDrawerOpen = false
-                                }
-                            }
+                            onClose: { setDrawerOpen(false) }
                         )
                         .frame(width: drawerWidth)
+                        .frame(maxHeight: .infinity)
+                        .padding(.vertical, drawerInset)
+                        .padding(.trailing, drawerInset)
+                        .offset(x: (1 - drawerProgress) * (drawerWidth + drawerInset))
+                        .opacity(min(1, Double(drawerProgress) * 1.6))
+                        .allowsHitTesting(isDrawerOpen)
                     }
-                    .transition(.move(edge: .trailing))
                     .zIndex(12)
                 }
 
@@ -262,6 +279,9 @@ struct WallsFlowHomeView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onDisappear {
+            physicsController.updateSidebarObstacle(nil)
+        }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: handleMediaDrop)
         .fileImporter(
             isPresented: $showMediaImporter,
@@ -432,8 +452,12 @@ struct WallsFlowHomeView: View {
                                     maxCapHeight: 5.5,
                                     insetX: 2
                                 )
-                                .wallsFlowPanel(isPresented: $showSoundPopover, arrowEdge: .top, detents: [.medium]) {
-                                    WallsFlowSoundPopover(audio: audio, glassPalette: glassPalette)
+                                .wallsFlowPanel(isPresented: $showSoundPopover, arrowEdge: .top, detents: [.medium, .large]) {
+                                    WallsFlowSoundPopover(
+                                        audio: audio,
+                                        glassPalette: glassPalette,
+                                        isLightTheme: isLightTheme
+                                    )
                                 }
                                 .help("专注自然声与白噪音")
                             }
@@ -465,7 +489,11 @@ struct WallsFlowHomeView: View {
                                     insetX: 2
                                 )
                                 .wallsFlowPanel(isPresented: $showNotesPopover, arrowEdge: .top, detents: [.medium, .large]) {
-                                    WallsFlowNotesPopover(store: store, glassPalette: glassPalette)
+                                    WallsFlowNotesPopover(
+                                        store: store,
+                                        glassPalette: glassPalette,
+                                        isLightTheme: isLightTheme
+                                    )
                                 }
                                 .help("待办清单与快捷便签")
                             }
@@ -511,7 +539,7 @@ struct WallsFlowHomeView: View {
                         Spacer(minLength: 8)
 
                         if prefs.showsPomodoroDial && (!isCompact || !isDrawerOpen) {
-                            WallsFlowPomodoroPill(
+                            WallsFlowPomodoroOrb(
                                 timer: timer,
                                 glassPalette: glassPalette,
                                 isLightTheme: isLightTheme,
@@ -526,13 +554,13 @@ struct WallsFlowHomeView: View {
                                 }
                             )
                             .wallsFlowSnowCollider(
-                                id: "pomodoro-pill",
+                                id: "pomodoro-orb",
                                 coordinateSpaceName: canvasCoordinateSpace,
-                                shape: .roundedRect(cornerRadius: 27),
-                                maxCapHeight: 6.5,
-                                insetX: 16
+                                shape: .circle,
+                                maxCapHeight: 5.5,
+                                insetX: 2
                             )
-                            .padding(.trailing, isCompact ? 34 : 44)
+                            .padding(.trailing, isCompact ? 38 : 48)
                             .padding(.bottom, isCompact ? 4 : 8)
                         }
                     }
@@ -563,10 +591,7 @@ struct WallsFlowHomeView: View {
             style: .continuous
         )
         return Button {
-            dismissSearchFocus()
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                isDrawerOpen.toggle()
-            }
+            setDrawerOpen(!isDrawerOpen)
         } label: {
             Image(systemName: isDrawerOpen ? "chevron.right" : "slider.horizontal.3")
                 .font(.system(size: 13.5, weight: .semibold))
@@ -620,10 +645,15 @@ struct WallsFlowHomeView: View {
         TimelineView(.periodic(from: .now, by: prefs.showsSeconds ? 1 : 15)) { context in
             let now = context.date
             let clockText = formattedClock(now)
-            let spans = WallsFlowColliderSurface.clockGlyphSpans(for: clockText)
+            let clockFontSize: CGFloat = isCompact ? 62 : 88
+            let sampledOffsets = WallsFlowColliderSurface.sampledClockContour(
+                for: clockText,
+                fontSize: clockFontSize,
+                samples: 96
+            )
             VStack(spacing: isCompact ? 4 : 6) {
                 Text(clockText)
-                    .font(.system(size: isCompact ? 62 : 88, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(.system(size: clockFontSize, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle(heroInk)
                     .minimumScaleFactor(0.7)
                     .lineLimit(1)
@@ -632,7 +662,7 @@ struct WallsFlowHomeView: View {
                     .wallsFlowSnowCollider(
                         id: "clock-digits",
                         coordinateSpaceName: canvasCoordinateSpace,
-                        shape: .clockDigits(capTopRatio: 0.165, glyphSpans: spans),
+                        shape: .sampledContour(topOffsets: sampledOffsets),
                         maxCapHeight: 5.5,
                         insetX: 6
                     )
@@ -784,19 +814,19 @@ struct WallsFlowHomeView: View {
         .frame(maxWidth: 520)
         .frame(height: barHeight)
         .background {
-            let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
             ZStack {
                 shape.fill(.ultraThinMaterial)
-                shape.fill(isLightTheme ? Color.white.opacity(0.52) : Color.white.opacity(0.08))
-                shape.strokeBorder(glassBorderColor, lineWidth: 0.9)
+                shape.fill(isLightTheme ? Color.white.opacity(0.24) : Color.black.opacity(0.18))
+                shape.strokeBorder(glassBorderColor, lineWidth: 0.85)
             }
             .environment(\.colorScheme, isLightTheme ? .light : .dark)
         }
-        .shadow(color: Color.black.opacity(isLightTheme ? 0.10 : 0.26), radius: 16, y: 7)
+        .shadow(color: Color.black.opacity(isLightTheme ? 0.10 : 0.24), radius: 14, y: 6)
         .wallsFlowSnowCollider(
             id: "search-bar",
             coordinateSpaceName: canvasCoordinateSpace,
-            shape: .roundedRect(cornerRadius: 13),
+            shape: .roundedRect(cornerRadius: 15),
             maxCapHeight: 7.5,
             insetX: 6
         )
@@ -832,74 +862,153 @@ struct WallsFlowHomeView: View {
         }
     }
 
-    // MARK: - Centered Unified Shortcuts Row + "+" Tile Underneath
+    // MARK: - Translucent Blurred Glass Shortcuts Dock + Inline Equal-Size "+" Tile
 
     private var shortcutsSection: some View {
         let favorites = favoritesService.favorites
-        let cardSize: CGFloat = isCompact ? 68 : 74
-        let iconSize: CGFloat = isCompact ? 30 : 34
+        let tileSize: CGFloat = isCompact ? 68 : 74
+        let iconBoxSize: CGFloat = isCompact ? 38 : 42
+        let dockShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
 
-        return VStack(spacing: isCompact ? 12 : 14) {
-            if !favorites.isEmpty {
-                CenteredWrapLayout(horizontalSpacing: isCompact ? 10 : 12, verticalSpacing: isCompact ? 10 : 12) {
-                    ForEach(favorites) { favorite in
-                        WallsFlowShortcutCard(
-                            favorite: favorite,
-                            cardSize: cardSize,
-                            iconSize: iconSize,
-                            isLightTheme: isLightTheme,
-                            refreshToken: iconRefreshTokens[favorite.id] ?? 0,
-                            onOpen: {
-                                dismissSearchFocus()
-                                if let url = BrowserUrlResolver.storedUrl(favorite.url) {
-                                    onNavigate(url)
-                                }
-                            },
-                            onOpenInNewTab: {
-                                if let url = BrowserUrlResolver.storedUrl(favorite.url) {
-                                    tabManager.openTab(
-                                        url: url,
-                                        privacyMode: .regular,
-                                        openSource: .shortcut,
-                                        activate: false
-                                    )
-                                }
-                            },
-                            onEdit: { editingFavorite = favorite },
-                            onRefreshIcon: {
-                                HomeFavoriteIconStore.shared.remove(forKey: favorite.id)
-                                iconRefreshTokens[favorite.id, default: 0] &+= 1
-                            },
-                            onRemove: {
-                                favoritesService.remove(id: favorite.id)
-                            }
-                        )
+        return CenteredWrapLayout(horizontalSpacing: isCompact ? 8 : 12, verticalSpacing: isCompact ? 8 : 12) {
+            ForEach(favorites) { favorite in
+                WallsFlowShortcutCard(
+                    favorite: favorite,
+                    tileSize: tileSize,
+                    iconSize: iconBoxSize,
+                    isLightTheme: isLightTheme,
+                    refreshToken: iconRefreshTokens[favorite.id] ?? 0,
+                    onOpen: {
+                        dismissSearchFocus()
+                        if let url = BrowserUrlResolver.storedUrl(favorite.url) {
+                            onNavigate(url)
+                        }
+                    },
+                    onOpenInNewTab: {
+                        if let url = BrowserUrlResolver.storedUrl(favorite.url) {
+                            tabManager.openTab(
+                                url: url,
+                                privacyMode: .regular,
+                                openSource: .shortcut,
+                                activate: false
+                            )
+                        }
+                    },
+                    onEdit: { editingFavorite = favorite },
+                    onRefreshIcon: {
+                        HomeFavoriteIconStore.shared.remove(forKey: favorite.id)
+                        iconRefreshTokens[favorite.id, default: 0] &+= 1
+                    },
+                    onRemove: {
+                        favoritesService.remove(id: favorite.id)
                     }
-                }
-                .frame(maxWidth: 780)
+                )
             }
 
+            // Inline "+" tile matching exact shortcut icon & tile dimensions
             Button {
                 dismissSearchFocus()
                 showingNewFavorite = true
             } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: isCompact ? 18 : 20, weight: .light))
-                    .foregroundStyle(glassPrimaryInk.opacity(0.90))
-                    .frame(width: isCompact ? 48 : 54, height: isCompact ? 48 : 54)
-                    .background {
-                        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        ZStack {
-                            shape.fill(.ultraThinMaterial)
-                            shape.fill(glassFillColor)
-                            shape.strokeBorder(glassPalette.tintColor.opacity(0.38), lineWidth: 0.9)
-                        }
-                        .environment(\.colorScheme, isLightTheme ? .light : .dark)
+                VStack(spacing: 6) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(isLightTheme ? Color.white.opacity(0.24) : Color.white.opacity(0.12))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .strokeBorder(
+                                        isLightTheme ? Color.white.opacity(0.62) : Color.white.opacity(0.26),
+                                        lineWidth: 0.85
+                                    )
+                            }
+                        Image(systemName: "plus")
+                            .font(.system(size: isCompact ? 18 : 20, weight: .medium))
+                            .foregroundStyle(isLightTheme ? Color(red: 0.10, green: 0.13, blue: 0.18).opacity(0.86) : .white.opacity(0.92))
                     }
+                    .frame(width: iconBoxSize, height: iconBoxSize)
+
+                    Text("添加")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isLightTheme ? Color(red: 0.10, green: 0.13, blue: 0.18).opacity(0.82) : .white.opacity(0.86))
+                        .shadow(color: Color.black.opacity(isLightTheme ? 0.06 : 0.35), radius: 3, y: 1)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 4)
+                .frame(width: tileSize, height: tileSize)
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(WallsFlowHoverCardStyle())
             .help("添加快捷网站")
         }
+        .padding(.horizontal, isCompact ? 12 : 18)
+        .padding(.vertical, isCompact ? 12 : 14)
+        .frame(maxWidth: 780)
+        .background {
+            shortcutsDockGlass(shape: dockShape)
+        }
+        .shadow(color: Color.black.opacity(isLightTheme ? 0.09 : 0.24), radius: 18, y: 8)
+        .wallsFlowSnowCollider(
+            id: "shortcuts-dock",
+            coordinateSpaceName: canvasCoordinateSpace,
+            shape: .roundedRect(cornerRadius: 22),
+            maxCapHeight: 7.0,
+            insetX: 8
+        )
+    }
+
+    @ViewBuilder
+    private func shortcutsDockGlass(shape: RoundedRectangle) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            shape
+                .fill(.clear)
+                .glassEffect(
+                    Glass.regular.tint(
+                        (isLightTheme ? Color.white : Color.black).opacity(isLightTheme ? 0.12 : 0.14)
+                    ),
+                    in: shape
+                )
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isLightTheme ? 0.68 : 0.30),
+                                Color.white.opacity(isLightTheme ? 0.22 : 0.08)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.8
+                    )
+                }
+        } else {
+            legacyShortcutsDockGlass(shape: shape)
+        }
+        #else
+        legacyShortcutsDockGlass(shape: shape)
+        #endif
+    }
+
+    private func legacyShortcutsDockGlass(shape: RoundedRectangle) -> some View {
+        ZStack {
+            shape
+                .fill(.ultraThinMaterial)
+                .opacity(0.76)
+            shape
+                .fill(isLightTheme ? Color.white.opacity(0.14) : Color.black.opacity(0.16))
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [
+                        Color.white.opacity(isLightTheme ? 0.62 : 0.28),
+                        Color.white.opacity(isLightTheme ? 0.18 : 0.06)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.8
+            )
+        }
+        .environment(\.colorScheme, isLightTheme ? .light : .dark)
     }
 
     // MARK: - Bottom-Left Editorial Greeting & Daily Mantra
@@ -1124,11 +1233,47 @@ private struct CenteredWrapLayout: Layout {
     }
 }
 
-// MARK: - Unified Glass Shortcut Card (Light & Dark Adaptive)
+// MARK: - Frame-Accurate Sidebar Snowplow Reporter
+
+/// Animates alongside the floating right sidebar so the physics engine receives
+/// the drawer's exact screen-space rect on every frame of the slide animation,
+/// plowing snowdrifts, autumn leaves, and summer droplets smoothly leftward.
+private struct SidebarSnowplowReporter: ViewModifier, Animatable {
+    var progress: CGFloat
+    let drawerWidth: CGFloat
+    let inset: CGFloat
+    let canvasSize: CGSize
+    let controller: WallsFlowPhysicsController
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let clamped = max(0, min(1, progress))
+        if clamped > 0.008 && canvasSize.width > 40 && canvasSize.height > 60 {
+            let totalTravel = drawerWidth + inset
+            let leadingX = canvasSize.width - clamped * totalTravel
+            let rect = CGRect(
+                x: leadingX,
+                y: inset,
+                width: drawerWidth,
+                height: max(60, canvasSize.height - inset * 2)
+            )
+            controller.updateSidebarObstacle(rect)
+        } else {
+            controller.updateSidebarObstacle(nil)
+        }
+        return content
+    }
+}
+
+// MARK: - Unified Borderless Shortcut Tile Inside Translucent Glass Dock
 
 private struct WallsFlowShortcutCard: View {
     let favorite: HomeFavorite
-    let cardSize: CGFloat
+    let tileSize: CGFloat
     let iconSize: CGFloat
     let isLightTheme: Bool
     let refreshToken: Int
@@ -1145,33 +1290,24 @@ private struct WallsFlowShortcutCard: View {
                     host: favorite.displayHost,
                     size: iconSize,
                     allowsThirdPartyLookup: true,
-                    cornerRadius: 8,
+                    cornerRadius: 11,
                     allowsPageDiscovery: true,
                     persistentCacheKey: favorite.id,
                     refreshToken: refreshToken,
                     showsBackgroundPlate: false
                 )
+                .frame(width: iconSize, height: iconSize)
 
                 Text(favorite.displayTitle)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(isLightTheme ? Color(red: 0.10, green: 0.13, blue: 0.17) : .white.opacity(0.92))
+                    .foregroundStyle(isLightTheme ? Color(red: 0.09, green: 0.12, blue: 0.17) : .white.opacity(0.95))
+                    .shadow(color: Color.black.opacity(isLightTheme ? 0.06 : 0.36), radius: 3, y: 1)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .padding(.horizontal, 6)
-            .frame(width: cardSize, height: cardSize)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-                ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(isLightTheme ? Color.white.opacity(0.46) : Color.black.opacity(0.30))
-                    shape.strokeBorder(
-                        isLightTheme ? Color.white.opacity(0.76) : Color.white.opacity(0.14),
-                        lineWidth: 0.75
-                    )
-                }
-                .environment(\.colorScheme, isLightTheme ? .light : .dark)
-            }
+            .padding(.horizontal, 4)
+            .frame(width: tileSize, height: tileSize)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(WallsFlowHoverCardStyle())
         .contextMenu {
@@ -1190,10 +1326,13 @@ private struct WallsFlowHoverCardStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.94 : (isHovered ? 1.05 : 1.0))
-            .shadow(color: .black.opacity(isHovered ? 0.28 : 0.14), radius: isHovered ? 14 : 8, y: isHovered ? 6 : 3)
-            .animation(.easeOut(duration: 0.16), value: isHovered)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(configuration.isPressed ? 0.18 : (isHovered ? 0.13 : 0)))
+            }
+            .scaleEffect(configuration.isPressed ? 0.93 : (isHovered ? 1.06 : 1.0))
+            .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isHovered)
+            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
             .onHover { isHovered = $0 }
     }
 }

@@ -168,7 +168,7 @@ final class WallsFlowTests: XCTestCase {
         XCTAssertLessThan(sim.bottomDrift[peakIndex], beforePeak)
         XCTAssertFalse(sim.bursts.isEmpty)
 
-        // 2. Summer Glass Drops populate and wipe cleanly on pointer swipe
+        // 2. Summer Glass Drops populate, wipe cleanly on pointer swipe, and create mist wipe trails
         sim.reset(for: .summerDrops, size: size, intensity: 0.8)
         XCTAssertGreaterThan(sim.glassDrops.count, 30)
         let targetDrop = sim.glassDrops[0]
@@ -181,6 +181,105 @@ final class WallsFlowTests: XCTestCase {
             effect: .summerDrops
         )
         XCTAssertLessThan(sim.glassDrops.count, countBeforeWipe)
+        XCTAssertFalse(sim.mistWipes.isEmpty)
+    }
+
+    func testCoreTextSampledClockContourAndSidebarSnowplowPreserveExistingSnow() {
+        // 1. CoreText real glyph contour skips ":" colon and captures real digit caps
+        let offsets = WallsFlowColliderSurface.sampledClockContour(
+            for: "19:25",
+            fontSize: 88,
+            samples: 96
+        )
+        XCTAssertEqual(offsets.count, 96)
+        let clockSurface = WallsFlowColliderSurface(
+            id: "clock-digits",
+            rect: CGRect(x: 300, y: 100, width: 260, height: 105),
+            shape: .sampledContour(topOffsets: offsets),
+            maxCapHeight: 5.5,
+            insetX: 6
+        )
+        XCTAssertNil(clockSurface.surfaceY(atNormalizedX: 0.50)) // Colon gap has no shelf
+        let leftDigitY = clockSurface.surfaceY(atNormalizedX: 0.14)
+        XCTAssertNotNil(leftDigitY)
+        XCTAssertGreaterThan(leftDigitY!, 100)
+        XCTAssertLessThan(leftDigitY!, 180)
+
+        // 2. Sidebar snowplow sweeps occupied right zone leftward WITHOUT resetting existing snow
+        let sim = WallsFlowPhysicsSimulation()
+        let size = CGSize(width: 1024, height: 768)
+        sim.reset(for: .winterSnow, size: size, intensity: 0.9)
+        for i in sim.bottomDrift.indices {
+            sim.bottomDrift[i] = 10.0
+        }
+        let farLeftBefore = sim.bottomDrift[10]
+
+        // Animate sidebar advancing from right edge to x = 680 in 4 frames
+        var prevRect: CGRect? = nil
+        for stepX in [940.0, 860.0, 770.0, 680.0] {
+            let curr = CGRect(x: stepX, y: 12, width: 332, height: 744)
+            sim.applySidebarPlow(previousRect: prevRect, currentRect: curr, size: size, effect: .winterSnow)
+            prevRect = curr
+        }
+
+        // Far-left snow outside the sidebar zone remains intact (not wiped/reset!)
+        XCTAssertEqual(sim.bottomDrift[10], farLeftBefore, accuracy: 0.001)
+        // Occupied right floor zone under sidebar is swept clear
+        let binWidth = size.width / CGFloat(sim.bottomDrift.count)
+        let insideBin = Int(800.0 / binWidth)
+        XCTAssertEqual(sim.bottomDrift[insideBin], 0, accuracy: 0.01)
+        // Snow immediately to the left of the sidebar leading edge (x = 680) heaped higher than 10pt!
+        let ridgeBin = max(0, Int(680.0 / binWidth) - 2)
+        XCTAssertGreaterThan(sim.bottomDrift[ridgeBin], 14.0)
+        XCTAssertFalse(sim.bursts.isEmpty)
+    }
+
+    func testAutumnSettlesIndividualLeavesAndBookmarksHideOnWallsFlowHome() {
+        let sim = WallsFlowPhysicsSimulation()
+        let size = CGSize(width: 1024, height: 768)
+        sim.reset(for: .autumnLeaves, size: size, intensity: 0.9)
+
+        var now: TimeInterval = 500
+        for _ in 0..<240 {
+            now += 1.0 / 30.0
+            sim.step(now: now, size: size, effect: .autumnLeaves, intensity: 0.9, colliders: [], resetToken: 0)
+        }
+        XCTAssertFalse(sim.settledLeaves.isEmpty)
+        // Autumn uses individual leaves rather than painting bottomDrift paste
+        XCTAssertEqual(sim.bottomDrift.reduce(0, +), 0, accuracy: 0.001)
+
+        // Top bookmarks bar hides only when actually displaying the WallsFlow homepage
+        XCTAssertTrue(
+            BookmarksBarView.shouldHideForHomeSurface(
+                isHomeSurface: true,
+                usesCustomHome: false,
+                usesWallsFlowHome: true
+            )
+        )
+        XCTAssertFalse(
+            BookmarksBarView.shouldHideForHomeSurface(
+                isHomeSurface: false,
+                usesCustomHome: false,
+                usesWallsFlowHome: true
+            )
+        )
+        XCTAssertFalse(
+            BookmarksBarView.shouldHideForHomeSurface(
+                isHomeSurface: true,
+                usesCustomHome: false,
+                usesWallsFlowHome: false
+            )
+        )
+        XCTAssertFalse(
+            BookmarksBarView.shouldHideForHomeSurface(
+                isHomeSurface: true,
+                usesCustomHome: true,
+                usesWallsFlowHome: true
+            )
+        )
+
+        // Regression check: fullscreen bridge touch listeners must remain passive so web scrolling never stalls
+        XCTAssertTrue(WebPageScripts.fullscreenBridge.contains("passive: true"))
     }
 
     func testStudyHistoryLoggingAndAnalytics() {
@@ -235,6 +334,64 @@ final class WallsFlowTests: XCTestCase {
         store.clearCompletedTodos()
         XCTAssertEqual(store.preferences.todos.count, 1)
         XCTAssertEqual(store.preferences.todos[0].text, "阅读论文")
+    }
+
+    func testMultiNoteQuickNotesCRUDPinningAndLegacyMigration() throws {
+        // Legacy single quickNote string migrates cleanly into quickNotes array
+        let legacyJSON = #"{"quickNote":"旧版单条便签内容"}"#
+        let migrated = try JSONDecoder().decode(WallsFlowPreferences.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(migrated.quickNotes.count, 1)
+        XCTAssertEqual(migrated.quickNotes[0].content, "旧版单条便签内容")
+        XCTAssertTrue(migrated.quickNotes[0].isPinned)
+
+        let store = WallsFlowStore(defaults: defaults)
+        let first = store.ensureInitialQuickNote()
+        store.updateQuickNote(id: first.id, title: "会议要点", content: "1. 发布节奏\n2. 性能验收")
+        XCTAssertEqual(store.preferences.quickNote, "1. 发布节奏\n2. 性能验收")
+
+        let second = store.createQuickNote(title: "灵感", content: "玻璃态推雪动效")
+        XCTAssertEqual(store.sortedQuickNotes.count, 2)
+
+        store.togglePinQuickNote(id: first.id)
+        XCTAssertEqual(store.sortedQuickNotes.first?.id, first.id)
+        XCTAssertTrue(store.sortedQuickNotes.first?.isPinned == true)
+
+        let reloaded = WallsFlowStore(defaults: defaults)
+        XCTAssertEqual(reloaded.sortedQuickNotes.count, 2)
+        XCTAssertEqual(reloaded.sortedQuickNotes.first?.title, "会议要点")
+
+        reloaded.removeQuickNote(id: second.id)
+        XCTAssertEqual(reloaded.sortedQuickNotes.count, 1)
+    }
+
+    func testAmbientAudioPresetsToggleCardsAndMasterVolume() {
+        let audio = WallsFlowAmbientAudio(defaults: defaults)
+        defer { audio.stop() }
+
+        XCTAssertFalse(audio.isPlaying)
+        XCTAssertEqual(audio.masterVolume, 0.85, accuracy: 0.001)
+
+        // Applying a curated preset activates its mix channels immediately
+        audio.applyPreset(.rainyStudy)
+        XCTAssertTrue(audio.isPlaying)
+        XCTAssertEqual(audio.selectedPreset, .rainyStudy)
+        XCTAssertTrue(audio.isChannelActive(.rain))
+        XCTAssertTrue(audio.isChannelActive(.campfire))
+        XCTAssertFalse(audio.isChannelActive(.waves))
+
+        // Toggling a channel off remembers its volume and clears preset lock
+        audio.toggleChannel(.campfire)
+        XCTAssertFalse(audio.isChannelActive(.campfire))
+        XCTAssertNil(audio.selectedPreset)
+
+        // Toggling back on restores remembered non-zero loudness
+        audio.toggleChannel(.campfire)
+        XCTAssertTrue(audio.isChannelActive(.campfire))
+        XCTAssertGreaterThan(audio.volume(for: .campfire), 0.20)
+
+        // Master volume clamps cleanly
+        audio.setMasterVolume(0.5)
+        XCTAssertEqual(audio.masterVolume, 0.5, accuracy: 0.001)
     }
 
     func testContentDispositionAttachmentParsing() {

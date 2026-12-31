@@ -2,8 +2,9 @@
 //  TabOverviewHeroTransition.swift
 //  Vela
 //
-//  Shared anti-crop snapshot renderer and bidirectional Safari-style Hero
-//  transition overlay between the fullscreen web surface and tab overview cards.
+//  Shared anti-crop snapshot renderer and fluid bidirectional Hero transition
+//  overlay between the fullscreen web surface and borderless floating glass
+//  tab overview cards.
 //
 
 import SwiftUI
@@ -31,6 +32,9 @@ struct TabOverviewHeroState: Equatable {
     let targetCornerRadius: CGFloat
     var isExpandedToTarget: Bool
     var isFadingOut: Bool = false
+    var tabTitle: String = ""
+    var tabHost: String = ""
+    var faviconUrl: String = ""
 
     var currentFrame: CGRect {
         isExpandedToTarget ? targetFrame : sourceFrame
@@ -38,6 +42,17 @@ struct TabOverviewHeroState: Equatable {
 
     var currentCornerRadius: CGFloat {
         isExpandedToTarget ? targetCornerRadius : sourceCornerRadius
+    }
+
+    /// Continuous 0...1 interpolation weight representing how close the Hero
+    /// surface is to its floating card state (0 = fullscreen, 1 = card).
+    var cardWeight: CGFloat {
+        switch direction {
+        case .entering:
+            return isExpandedToTarget ? 1.0 : 0.0
+        case .exiting:
+            return isExpandedToTarget ? 0.0 : 1.0
+        }
     }
 
     /// Reference card size used to determine whether the snapshot fills card
@@ -60,6 +75,9 @@ struct TabOverviewHeroState: Equatable {
             && lhs.targetCornerRadius == rhs.targetCornerRadius
             && lhs.isExpandedToTarget == rhs.isExpandedToTarget
             && lhs.isFadingOut == rhs.isFadingOut
+            && lhs.tabTitle == rhs.tabTitle
+            && lhs.tabHost == rhs.tabHost
+            && lhs.faviconUrl == rhs.faviconUrl
     }
 }
 
@@ -113,8 +131,85 @@ struct TabSnapshotImageView: View {
     }
 }
 
-/// Full-window overlay that flies a single tab snapshot smoothly between the
-/// fullscreen viewport rect and its overview card rect at 120 Hz.
+/// Shared floating frosted-glass identity pill embedded cleanly inside the
+/// bottom of a borderless tab card (and seamlessly morphed during Hero zoom).
+struct TabCardFloatingTitlePill: View {
+    @Environment(\.browserPalette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
+
+    var title: String
+    var host: String
+    var faviconUrl: String
+    var isHome: Bool
+    var isPrivate: Bool
+    var isBlurred: Bool
+    var isActive: Bool
+    var compact: Bool = false
+
+    private var displayTitle: String {
+        if isPrivate && isBlurred {
+            return String(localized: "无痕标签页", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale)
+        }
+        return title.isEmpty ? (isHome ? String(localized: "主页", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale) : host) : title
+    }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if isPrivate {
+                Image(systemName: "eyeglasses")
+                    .font(.system(size: compact ? 11 : 12, weight: .semibold))
+                    .foregroundStyle(BrowserFeedbackStyle.privateBadge)
+            } else if !isHome && !host.isEmpty {
+                SiteIconView(
+                    host: host,
+                    size: compact ? 14 : 16,
+                    faviconUrl: faviconUrl.isEmpty ? nil : faviconUrl,
+                    allowsThirdPartyLookup: true
+                )
+            } else {
+                Image(systemName: "sparkles")
+                    .font(.system(size: compact ? 11 : 12, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+            }
+
+            Text(displayTitle)
+                .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
+                .foregroundStyle(palette.primaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            if isActive {
+                Circle()
+                    .fill(isPrivate ? BrowserFeedbackStyle.privateBadge : palette.accent)
+                    .frame(width: 5.5, height: 5.5)
+            }
+        }
+        .padding(.horizontal, compact ? 10 : 12)
+        .padding(.vertical, compact ? 5 : 6.5)
+        .background {
+            Capsule(style: .continuous)
+                .fill(.ultraThinMaterial)
+            Capsule(style: .continuous)
+                .fill(palette.surface.opacity(colorScheme == .dark ? 0.30 : 0.42))
+            Capsule(style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(colorScheme == .dark ? 0.28 : 0.72),
+                            Color.white.opacity(colorScheme == .dark ? 0.08 : 0.18)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.7
+                )
+        }
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.12), radius: 10, y: 4)
+    }
+}
+
+/// Full-window overlay that morphs a single tab surface seamlessly between the
+/// fullscreen viewport and its borderless floating glass card at 120 Hz.
 struct TabOverviewHeroOverlay: View {
     @Environment(\.browserPalette) private var palette
     @Environment(\.colorScheme) private var colorScheme
@@ -125,35 +220,41 @@ struct TabOverviewHeroOverlay: View {
         GeometryReader { geo in
             let containerOrigin = geo.frame(in: .global).origin
             let rect = hero.currentFrame
-            let localCenterX = (rect.midX - containerOrigin.x)
-            let localCenterY = (rect.midY - containerOrigin.y)
+            let localCenterX = rect.midX - containerOrigin.x
+            let localCenterY = rect.midY - containerOrigin.y
             let width = max(1, rect.width)
             let height = max(1, rect.height)
             let radius = max(0, hero.currentCornerRadius)
             let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-            let isCardState = (hero.direction == .entering && hero.isExpandedToTarget)
-                || (hero.direction == .exiting && !hero.isExpandedToTarget)
+            let cardWeight = hero.cardWeight
 
-            heroContent(width: width, height: height)
+            heroContent(width: width, height: height, cardWeight: cardWeight)
                 .frame(width: width, height: height, alignment: .top)
                 .clipShape(shape)
+                // Continuous whisper-thin luminous glass rim (zero hard accent box!)
                 .overlay {
-                    if isCardState {
-                        shape
-                            .strokeBorder(palette.accent, lineWidth: 2.0)
-                            .allowsHitTesting(false)
-                    }
+                    shape
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity((colorScheme == .dark ? 0.32 : 0.72) * cardWeight),
+                                    Color.white.opacity((colorScheme == .dark ? 0.08 : 0.16) * cardWeight)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                        .allowsHitTesting(false)
                 }
                 .background {
-                    if isCardState {
-                        shape
-                            .fill(hero.pageBackground)
-                            .shadow(
-                                color: Color.black.opacity(colorScheme == .dark ? 0.30 : 0.15),
-                                radius: 14,
-                                y: 6
-                            )
-                    }
+                    shape
+                        .fill(hero.pageBackground)
+                        .shadow(
+                            color: Color.black.opacity((colorScheme == .dark ? 0.38 : 0.18) * Double(cardWeight)),
+                            radius: 26 * cardWeight,
+                            y: 12 * cardWeight
+                        )
                 }
                 .position(x: localCenterX, y: localCenterY)
                 .opacity(hero.isFadingOut ? 0 : 1)
@@ -163,55 +264,86 @@ struct TabOverviewHeroOverlay: View {
     }
 
     @ViewBuilder
-    private func heroContent(width: CGFloat, height: CGFloat) -> some View {
+    private func heroContent(width: CGFloat, height: CGFloat, cardWeight: CGFloat) -> some View {
         let currentSize = CGSize(width: width, height: height)
-        if let image = hero.image {
-            let fillsHeight = TabOverviewMetrics.snapshotLayout(
-                imageSize: image.size,
-                cardSize: hero.cardReferenceSize
-            ).fillsCardHeight
+        ZStack(alignment: .bottom) {
+            if let image = hero.image {
+                let fillsHeight = TabOverviewMetrics.snapshotLayout(
+                    imageSize: image.size,
+                    cardSize: hero.cardReferenceSize
+                ).fillsCardHeight
 
-            ZStack(alignment: .top) {
-                hero.pageBackground
+                ZStack(alignment: .top) {
+                    hero.pageBackground
 
-                if fillsHeight {
-                    Image(uiImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: width, height: height, alignment: .top)
-                        .clipped()
-                        .blur(radius: hero.isBlurred ? 30 : 0)
-                } else {
-                    Image(uiImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: width, alignment: .top)
-                        .blur(radius: hero.isBlurred ? 30 : 0)
+                    if fillsHeight {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: width, height: height, alignment: .top)
+                            .clipped()
+                            .blur(radius: hero.isBlurred ? 30 : 0)
+                    } else {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: width, alignment: .top)
+                            .blur(radius: hero.isBlurred ? 30 : 0)
+                    }
+
+                    if hero.isBlurred {
+                        privateBlurBadge(size: currentSize)
+                    }
                 }
-
-                if hero.isBlurred {
-                    privateBlurBadge(size: currentSize)
+            } else {
+                ZStack {
+                    hero.pageBackground
+                    if hero.isHome {
+                        VStack(spacing: 10) {
+                            Image(systemName: hero.isPrivate ? "eyeglasses" : "house.fill")
+                                .font(.system(size: 26, weight: .medium))
+                                .foregroundStyle(hero.isPrivate ? BrowserFeedbackStyle.privateBadge : palette.accent)
+                                .frame(width: 52, height: 52)
+                                .background(
+                                    (hero.isPrivate ? BrowserFeedbackStyle.privateBadge : palette.accent).opacity(0.14),
+                                    in: Circle()
+                                )
+                        }
+                    } else if hero.isBlurred {
+                        privateBlurBadge(size: currentSize)
+                    }
                 }
             }
-        } else {
-            ZStack {
-                hero.pageBackground
-                if hero.isHome {
-                    VStack(spacing: 10) {
-                        Image(systemName: hero.isPrivate ? "eyeglasses" : "house.fill")
-                            .font(.system(size: 26, weight: .medium))
-                            .foregroundStyle(hero.isPrivate ? BrowserFeedbackStyle.privateBadge : palette.accent)
-                            .frame(width: 52, height: 52)
-                            .background(
-                                (hero.isPrivate ? BrowserFeedbackStyle.privateBadge : palette.accent).opacity(0.14),
-                                in: Circle()
-                            )
-                    }
-                } else if hero.isBlurred {
-                    privateBlurBadge(size: currentSize)
-                }
+
+            // Soft bottom legibility gradient + embedded glass identity pill morphing smoothly
+            if !hero.tabTitle.isEmpty || !hero.tabHost.isEmpty || hero.isHome {
+                LinearGradient(
+                    colors: [
+                        Color.clear,
+                        Color.black.opacity((colorScheme == .dark ? 0.24 : 0.14) * Double(cardWeight))
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 64)
+                .allowsHitTesting(false)
+
+                TabCardFloatingTitlePill(
+                    title: hero.tabTitle,
+                    host: hero.tabHost,
+                    faviconUrl: hero.faviconUrl,
+                    isHome: hero.isHome,
+                    isPrivate: hero.isPrivate,
+                    isBlurred: hero.isBlurred,
+                    isActive: true
+                )
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+                .opacity(Double(cardWeight))
+                .offset(y: (1 - cardWeight) * 12)
             }
         }
+        .frame(width: width, height: height)
     }
 
     private func privateBlurBadge(size: CGSize) -> some View {

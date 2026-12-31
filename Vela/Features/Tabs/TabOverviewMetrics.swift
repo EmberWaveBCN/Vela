@@ -455,7 +455,9 @@ enum TabOverviewMetrics {
                 ? .regular
                 : ((isLandscape && windowFrame.height < 500) ? .compactLandscape : .compactPortrait)
         )
-        let effectiveHeaderAllowance: CGFloat = layout == .compactLandscape ? 26 : headerAllowance
+        let effectiveHeaderAllowance: CGFloat = layout == .compactLandscape
+            ? min(headerAllowance, 26)
+            : headerAllowance
         let topBarAllowance: CGFloat
         let bottomDockAllowance: CGFloat
         switch layout {

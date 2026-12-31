@@ -51,8 +51,8 @@ struct TabsOverviewView: View {
     @Namespace private var modeAnimation
     @FocusState private var searchFieldFocused: Bool
 
-    private static let cardHeaderAllowance: CGFloat = 34
-    private static let compactLandscapeCardHeaderAllowance: CGFloat = 26
+    private static let cardHeaderAllowance: CGFloat = 0
+    private static let compactLandscapeCardHeaderAllowance: CGFloat = 0
 
     @State private var overviewSize: CGSize = .zero
     @State private var canvasSize: CGSize = .zero
@@ -89,9 +89,9 @@ struct TabsOverviewView: View {
 
     private var cardCornerRadius: CGFloat {
         switch chromeLayout {
-        case .regular: return 22
-        case .compactLandscape: return 16
-        case .compactPortrait: return 20
+        case .regular: return 26
+        case .compactLandscape: return 18
+        case .compactPortrait: return 24
         }
     }
 
@@ -718,6 +718,7 @@ struct TabsOverviewView: View {
             let bucket = Int((sizing.aspect * 100).rounded())
             let isMotionReduced = reduceMotion
             let fallbackViewportWidth = available.width
+            let heroSpread = CGFloat(max(0, min(1, 1.0 - chromeOpacity)))
             let activeCenteredID = centeredDeckTabID ?? unpinnedTabs.first?.id
 
             ScrollViewReader { scrollProxy in
@@ -749,15 +750,27 @@ struct TabsOverviewView: View {
                             .visualEffect { content, proxy in
                                 let frame = proxy.frame(in: .scrollView(axis: .horizontal))
                                 let viewportWidth = proxy.bounds(of: .scrollView(axis: .horizontal))?.width ?? fallbackViewportWidth
-                                let distance = abs(frame.midX - viewportWidth / 2) / max(viewportWidth, 1)
-                                let scale: CGFloat = (isMotionReduced || distance < 0.035)
-                                    ? 1.0
-                                    : max(0.92, 1.0 - distance * 0.11)
-                                let opacity: Double = (isMotionReduced || distance < 0.035)
-                                    ? 1.0
-                                    : max(0.82, 1.0 - Double(distance) * 0.24)
+                                let signedDistance = (frame.midX - viewportWidth / 2) / max(viewportWidth, 1)
+                                let absDistance = abs(signedDistance)
+                                let isAway = !isMotionReduced && absDistance >= 0.025
+                                let depthScale: CGFloat = isAway ? max(0.89, 1.0 - absDistance * 0.14) : 1.0
+                                let heroScale: CGFloat = isMotionReduced ? 1.0 : (1.0 - heroSpread * 0.06)
+                                let yArc: CGFloat = isAway ? min(18, absDistance * 16) : 0
+                                let xSpread: CGFloat = isMotionReduced ? 0 : (signedDistance * heroSpread * 42)
+                                let yawDegrees: Double = isAway
+                                    ? Double(max(-11, min(11, -signedDistance * 10.0)))
+                                    : 0
+                                let opacity: Double = isAway
+                                    ? max(0.76, 1.0 - Double(absDistance) * 0.28)
+                                    : 1.0
                                 return content
-                                    .scaleEffect(scale, anchor: .center)
+                                    .scaleEffect(depthScale * heroScale, anchor: .center)
+                                    .rotation3DEffect(
+                                        .degrees(yawDegrees),
+                                        axis: (x: 0, y: 1, z: 0),
+                                        perspective: 0.45
+                                    )
+                                    .offset(x: xSpread, y: yArc)
                                     .opacity(opacity)
                             }
                         }
@@ -1010,9 +1023,7 @@ struct TabsOverviewView: View {
             ? TabOverviewMetrics.nextCenteredTabID(afterClosing: id, in: orderedIDs)
             : centeredDeckTabID
 
-        let animation: Animation? = reduceMotion
-            ? .easeOut(duration: 0.14)
-            : .snappy(duration: 0.30, extraBounce: 0.02)
+        let animation: Animation? = BrowserMotion.overviewCardDismiss(reduceMotion)
         withAnimation(animation) {
             tabManager.closeTab(id: id, preferAdjacent: true, deferCleanup: true)
             if shouldUpdateCenter {
@@ -1088,104 +1099,72 @@ private struct TabOverviewCardItem: View {
 
     private var dismissScale: CGFloat {
         guard !reduceMotion else { return 1 }
-        if isDismissing { return 0.86 }
-        return 1.0 - CGFloat(pullFraction) * 0.08
+        if isDismissing { return 0.84 }
+        return 1.0 - CGFloat(pullFraction) * 0.10
+    }
+
+    private var dismissRotation: Double {
+        guard !reduceMotion else { return 0 }
+        if isDismissing { return -6.5 }
+        return -pullFraction * 3.6
     }
 
     private var dismissOpacity: Double {
         if isDismissing { return 0 }
-        if pullFraction <= 0.25 { return 1.0 }
-        let fade = (pullFraction - 0.25) / 0.75
-        return max(0.25, 1.0 - fade * 0.75)
+        if pullFraction <= 0.28 { return 1.0 }
+        let fade = (pullFraction - 0.28) / 0.72
+        return max(0.22, 1.0 - fade * 0.78)
     }
 
     var body: some View {
-        VStack(spacing: isCompactHeader ? 4 : 6) {
-            minimalHeaderRow
-                .opacity(chromeOpacity)
-            cardFace
-                .opacity(isHeroHidden ? 0 : chromeOpacity)
-        }
-        .contentShape(Rectangle())
-        .overlay {
-            TabCardGestureBridge(
-                isSwipeUpEnabled: isSwipeUpEnabled && !isDismissing,
-                isReorderEnabled: !isDismissing,
-                onTap: {
-                    guard !isDismissing else { return }
-                    onActivate()
-                },
-                onUpwardChanged: handleUpwardChanged,
-                onUpwardEnded: handleUpwardEnded,
-                onUpwardCancelled: handleUpwardCancelled,
-                onLongPressBegan: onLongPressBegan,
-                onLongPressDragChanged: { _ in },
-                onLongPressEnded: {}
-            )
-        }
-        .frame(width: cardWidth, height: cellHeight)
-        .offset(y: dragY)
-        .scaleEffect(dismissScale, anchor: .center)
-        .opacity(dismissOpacity)
-        .zIndex((dragY < -2 || isDismissing) ? 20 : 0)
-        .transition(isDismissing ? .identity : .opacity)
-        .task(id: SnapshotTaskKey(aspectBucket: aspectBucket, isLoading: tab.isLoading, url: tab.url)) {
-            guard !tab.isHome else { return }
-            if snapshot == nil {
-                snapshot = await env.tabManager.previewImage(for: tab.id)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tab.displayTitle)
-        .accessibilityHint("左右滑动切换标签页，向上轻扫关闭标签页")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAddTraits(isActive ? .isSelected : [])
-        .accessibilityAction { onActivate() }
-        .accessibilityAction(named: Text("关闭标签页")) {
-            dismissWithAnimation()
-        }
-    }
-
-    // MARK: - Minimal Header (Favicon + Title, No X Button)
-
-    private var minimalHeaderRow: some View {
-        HStack(spacing: 6) {
-            if tab.privacyMode == .private {
-                Image(systemName: "eyeglasses")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(BrowserFeedbackStyle.privateBadge)
-            } else if !tab.isHome {
-                SiteIconView(
-                    host: tab.displayHost,
-                    size: 16,
-                    faviconUrl: tab.faviconUrl.isEmpty ? nil : tab.faviconUrl,
-                    allowsThirdPartyLookup: true
+        cardFace
+            .opacity(isHeroHidden ? 0 : chromeOpacity)
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay {
+                TabCardGestureBridge(
+                    isSwipeUpEnabled: isSwipeUpEnabled && !isDismissing,
+                    isReorderEnabled: !isDismissing,
+                    onTap: {
+                        guard !isDismissing else { return }
+                        onActivate()
+                    },
+                    onUpwardChanged: handleUpwardChanged,
+                    onUpwardEnded: handleUpwardEnded,
+                    onUpwardCancelled: handleUpwardCancelled,
+                    onLongPressBegan: onLongPressBegan,
+                    onLongPressDragChanged: { _ in },
+                    onLongPressEnded: {}
                 )
-            } else {
-                Image(systemName: "house.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(palette.accent)
             }
-
-            Text(tab.privacyMode == .private && blurPreview
-                 ? String(localized: "无痕标签页", bundle: AppLocalization.currentBundle, locale: AppLocalization.currentLocale)
-                 : tab.displayTitle)
-                .font(.caption.weight(isCentered || isActive ? .semibold : .medium))
-                .foregroundStyle(palette.primaryText)
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            Spacer(minLength: 4)
-        }
-        .frame(height: isCompactHeader ? 22 : 28)
-        .padding(.horizontal, 4)
+            .frame(width: cardWidth, height: cellHeight)
+            .offset(y: dragY)
+            .rotationEffect(.degrees(dismissRotation), anchor: .center)
+            .scaleEffect(dismissScale, anchor: .center)
+            .opacity(dismissOpacity)
+            .zIndex((dragY < -2 || isDismissing) ? 20 : 0)
+            .transition(isDismissing ? .identity : .opacity)
+            .task(id: SnapshotTaskKey(aspectBucket: aspectBucket, isLoading: tab.isLoading, url: tab.url)) {
+                guard !tab.isHome else { return }
+                if snapshot == nil {
+                    snapshot = await env.tabManager.previewImage(for: tab.id)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(tab.displayTitle)
+            .accessibilityHint("左右滑动切换标签页，向上轻扫关闭标签页")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(isActive ? .isSelected : [])
+            .accessibilityAction { onActivate() }
+            .accessibilityAction(named: Text("关闭标签页")) {
+                dismissWithAnimation()
+            }
     }
 
-    // MARK: - Card Face (Anti-Crop High-Res Snapshot)
+    // MARK: - Borderless Full-Bleed Glass Card Face (with Integrated Title Pill)
 
     private var cardFace: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let isHighlighted = isCentered || isActive
+        let isFocused = isCentered || isActive
 
         return Color.clear
             .aspectRatio(aspect, contentMode: .fit)
@@ -1201,39 +1180,78 @@ private struct TabOverviewCardItem: View {
             }
             .overlay {
                 GeometryReader { geo in
-                    ZStack(alignment: .top) {
-                        staticThumbnail(size: geo.size)
-                            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
-                            .clipped()
+                    ZStack(alignment: .bottom) {
+                        ZStack(alignment: .top) {
+                            staticThumbnail(size: geo.size)
+                                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                                .clipped()
 
-                        if tab.isLoading && !blurPreview {
-                            loadingProgressHairline
+                            if tab.isLoading && !blurPreview {
+                                loadingProgressHairline
+                            }
                         }
+
+                        // Soft bottom fade so the floating identity pill stays crisp on any page
+                        LinearGradient(
+                            colors: [
+                                Color.clear,
+                                Color.black.opacity(colorScheme == .dark ? 0.24 : 0.14)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: isCompactHeader ? 48 : 64)
+                        .allowsHitTesting(false)
+
+                        TabCardFloatingTitlePill(
+                            title: tab.displayTitle,
+                            host: tab.displayHost,
+                            faviconUrl: tab.faviconUrl,
+                            isHome: tab.isHome,
+                            isPrivate: tab.privacyMode == .private,
+                            isBlurred: blurPreview,
+                            isActive: isActive,
+                            compact: isCompactHeader
+                        )
+                        .padding(.horizontal, isCompactHeader ? 10 : 14)
+                        .padding(.bottom, isCompactHeader ? 8 : 12)
+                        .allowsHitTesting(false)
                     }
                 }
             }
             .clipShape(shape)
+            // Delicate luminous glass specular edge instead of a heavy solid border box
             .overlay {
                 shape
                     .strokeBorder(
-                        isHighlighted ? palette.accent : palette.cardStroke,
-                        lineWidth: isHighlighted ? 2.2 : 0.6
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(
+                                    colorScheme == .dark
+                                        ? (isFocused ? 0.34 : 0.16)
+                                        : (isFocused ? 0.78 : 0.45)
+                                ),
+                                Color.white.opacity(colorScheme == .dark ? 0.06 : 0.14)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
                     )
                     .allowsHitTesting(false)
             }
             .background {
-                // Analytic shadow placed after clipShape on a simple opaque
-                // rounded rectangle avoids per-frame offscreen alpha shadow
-                // passes on the full-resolution snapshot bitmap while keeping
-                // the shadow unclipped.
+                // Analytic layered depth shadow on a simple opaque rounded rect
                 shape
                     .fill(palette.surface)
                     .shadow(
-                        color: isHighlighted
-                            ? palette.accent.opacity(colorScheme == .dark ? 0.26 : 0.16)
-                            : Color.black.opacity(colorScheme == .dark ? 0.28 : 0.10),
-                        radius: isHighlighted ? 14 : 10,
-                        y: isHighlighted ? 6 : 4
+                        color: Color.black.opacity(
+                            colorScheme == .dark
+                                ? (isFocused ? 0.42 : 0.24)
+                                : (isFocused ? 0.18 : 0.09)
+                        ),
+                        radius: isFocused ? 24 : 12,
+                        y: isFocused ? 12 : 5
                     )
             }
     }

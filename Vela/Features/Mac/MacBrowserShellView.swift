@@ -32,7 +32,7 @@ extension BrowserShellView {
                             navigate(to: url, in: submissionTab)
                         },
                         onOpenManager: { showBookmarks = true },
-                        isHidden: false
+                        isHidden: isShowingWallsFlowHome
                     )
                 }
                 .background {
@@ -79,6 +79,7 @@ extension BrowserShellView {
             }
         }
         .animation(BrowserMotion.chrome(reduceMotion), value: showPadSidebar)
+        .animation(BrowserMotion.chrome(reduceMotion), value: isShowingWallsFlowHome)
         .onChange(of: showMenu) { wasOpen, isOpen in
             if wasOpen && !isOpen {
                 DispatchQueue.main.async {
@@ -453,7 +454,9 @@ extension BrowserShellView {
 
 private struct MacTabStripHost: View {
     @Environment(\.browserPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isFullScreen = false
+    @Namespace private var activeTabIndicator
 
     let tabs: [BrowserTabState]
     let activeTabId: String?
@@ -481,33 +484,72 @@ private struct MacTabStripHost: View {
                                 isActive: tab.id == activeTabId,
                                 isPrivate: isPrivate,
                                 canClose: tabs.count > 1 || !tab.isHome,
-                                onSelect: { onSelect(tab) },
-                                onClose: { onClose(tab) },
-                                onNewTab: { onNewTab(tab.privacyMode) },
-                                onDuplicate: { onDuplicate(tab) },
-                                onTogglePin: { onTogglePin(tab) },
-                                onCloseOthers: { onCloseOthers(tab) },
-                                onReopenClosed: { onReopenClosed(tab.privacyMode) }
+                                activeIndicatorNamespace: activeTabIndicator,
+                                onSelect: {
+                                    withAnimation(BrowserMotion.tabStripGlide(reduceMotion)) {
+                                        onSelect(tab)
+                                    }
+                                },
+                                onClose: {
+                                    withAnimation(BrowserMotion.tabStripGlide(reduceMotion)) {
+                                        onClose(tab)
+                                    }
+                                },
+                                onNewTab: {
+                                    withAnimation(BrowserMotion.tabStripGlide(reduceMotion)) {
+                                        onNewTab(tab.privacyMode)
+                                    }
+                                },
+                                onDuplicate: {
+                                    withAnimation(BrowserMotion.tabStripGlide(reduceMotion)) {
+                                        onDuplicate(tab)
+                                    }
+                                },
+                                onTogglePin: {
+                                    withAnimation(BrowserMotion.tabStripGlide(reduceMotion)) {
+                                        onTogglePin(tab)
+                                    }
+                                },
+                                onCloseOthers: {
+                                    withAnimation(BrowserMotion.tabStripGlide(reduceMotion)) {
+                                        onCloseOthers(tab)
+                                    }
+                                },
+                                onReopenClosed: {
+                                    withAnimation(BrowserMotion.tabStripGlide(reduceMotion)) {
+                                        onReopenClosed(tab.privacyMode)
+                                    }
+                                }
                             )
                             .id(tab.id)
+                            .transition(
+                                .asymmetric(
+                                    insertion: .scale(scale: 0.88, anchor: .leading).combined(with: .opacity),
+                                    removal: .scale(scale: 0.86, anchor: .center).combined(with: .opacity)
+                                )
+                            )
                         }
 
                         Button {
-                            onNewTab(isPrivate ? .private : .regular)
+                            withAnimation(BrowserMotion.tabStripGlide(reduceMotion)) {
+                                onNewTab(isPrivate ? .private : .regular)
+                            }
                         } label: {
                             Image(systemName: "plus")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(secondaryInk)
                                 .frame(width: 28, height: 28)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(palette.primaryText.opacity(0.05))
+                                    Circle()
+                                        .fill(palette.primaryText.opacity(0.06))
                                 )
                         }
                         .buttonStyle(.plain)
                         .help("新建标签页 (⌘T)")
                     }
                     .padding(.vertical, 4)
+                    .animation(BrowserMotion.tabStripGlide(reduceMotion), value: tabs.map(\.id))
+                    .animation(BrowserMotion.tabStripGlide(reduceMotion), value: activeTabId)
                 }
                 .onChange(of: activeTabId) { _, newId in
                     if let newId {
@@ -609,12 +651,15 @@ private struct MacFullScreenProbe: UIViewRepresentable {
 
 private struct MacTabStripItem: View {
     @Environment(\.browserPalette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     let tab: BrowserTabState
     let isActive: Bool
     let isPrivate: Bool
     let canClose: Bool
+    let activeIndicatorNamespace: Namespace.ID
     let onSelect: () -> Void
     let onClose: () -> Void
     let onNewTab: () -> Void
@@ -693,18 +738,38 @@ private struct MacTabStripItem: View {
         }
         .padding(.horizontal, tab.pinned ? 8 : 10)
         .frame(minWidth: tab.pinned ? 42 : 120, maxWidth: tab.pinned ? 54 : 210, minHeight: 28, maxHeight: 28)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(backgroundColor)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: isActive ? 0.75 : 0)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background {
+            let pill = Capsule(style: .continuous)
+            if isActive {
+                pill
+                    .fill(isPrivate ? Color.white.opacity(0.18) : palette.card.opacity(colorScheme == .dark ? 0.85 : 0.96))
+                    .overlay {
+                        pill.strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(isPrivate || colorScheme == .dark ? 0.28 : 0.82),
+                                    (isPrivate ? Color.white : palette.separator).opacity(0.24)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                    }
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.08), radius: 5, y: 2)
+                    .matchedGeometryEffect(id: "mac-active-tab", in: activeIndicatorNamespace)
+            } else if isHovered {
+                pill
+                    .fill(isPrivate ? Color.white.opacity(0.09) : palette.primaryText.opacity(0.06))
+                    .transition(.opacity)
+            }
+        }
+        .contentShape(Capsule(style: .continuous))
         .onTapGesture(perform: onSelect)
         .onHover { hovering in
-            isHovered = hovering
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                isHovered = hovering
+            }
         }
         .contextMenu {
             Button("新建标签页", systemImage: "plus", action: onNewTab)
@@ -722,23 +787,6 @@ private struct MacTabStripItem: View {
             }
             Button("关闭其他标签页", systemImage: "xmark.circle", action: onCloseOthers)
         }
-    }
-
-    private var backgroundColor: Color {
-        if isActive {
-            return isPrivate ? Color.white.opacity(0.18) : palette.card
-        }
-        if isHovered {
-            return isPrivate ? Color.white.opacity(0.09) : palette.primaryText.opacity(0.06)
-        }
-        return Color.clear
-    }
-
-    private var borderColor: Color {
-        if isActive {
-            return isPrivate ? Color.white.opacity(0.2) : palette.separator.opacity(0.65)
-        }
-        return .clear
     }
 }
 #endif

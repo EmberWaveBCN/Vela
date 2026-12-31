@@ -114,13 +114,14 @@ extension BrowserShellView {
                 safeTop: safeTop,
                 safeBottom: safeBottom,
                 isRegularWidth: layout == .regular,
+                headerAllowance: 0,
                 chromeLayout: layout
             )
             let targetCornerRadius: CGFloat
             switch layout {
-            case .regular: targetCornerRadius = 22
-            case .compactLandscape: targetCornerRadius = 16
-            case .compactPortrait: targetCornerRadius = 20
+            case .regular: targetCornerRadius = 26
+            case .compactLandscape: targetCornerRadius = 18
+            case .compactPortrait: targetCornerRadius = 24
             }
             let pageBg = Color(cssColor: tab.pageBackground) ?? palette.surface
             let isBlurred = tab.privacyMode == .private && env.settings.preferences.blurPrivateTabPreviews
@@ -143,7 +144,10 @@ extension BrowserShellView {
                     targetFrame: estimatedTarget,
                     sourceCornerRadius: 0,
                     targetCornerRadius: targetCornerRadius,
-                    isExpandedToTarget: false
+                    isExpandedToTarget: false,
+                    tabTitle: tab.displayTitle,
+                    tabHost: tab.displayHost,
+                    faviconUrl: tab.faviconUrl
                 )
                 shell.present(.tabsOverview)
             }
@@ -242,7 +246,10 @@ extension BrowserShellView {
                 targetFrame: targetFrame,
                 sourceCornerRadius: request.cornerRadius,
                 targetCornerRadius: 0,
-                isExpandedToTarget: false
+                isExpandedToTarget: false,
+                tabTitle: tab.displayTitle,
+                tabHost: tab.displayHost,
+                faviconUrl: tab.faviconUrl
             )
         }
 

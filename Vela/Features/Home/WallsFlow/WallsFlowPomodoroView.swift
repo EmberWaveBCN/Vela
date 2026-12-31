@@ -168,9 +168,9 @@ public final class WallsFlowFocusTimer {
     }
 }
 
-// MARK: - Compact Browser Glass Pill Pomodoro (On-Canvas Widget)
+// MARK: - Compact Circular Liquid Glass Pomodoro Orb (On-Canvas Widget)
 
-struct WallsFlowPomodoroPill: View {
+struct WallsFlowPomodoroOrb: View {
     let timer: WallsFlowFocusTimer
     let glassPalette: WallsFlowGlassPalette
     let isLightTheme: Bool
@@ -178,120 +178,234 @@ struct WallsFlowPomodoroPill: View {
     let onExpand: () -> Void
     let onOpenHistory: () -> Void
 
-    private var primaryInk: Color { isLightTheme ? Color(red: 0.10, green: 0.12, blue: 0.16) : .white }
-    private var secondaryInk: Color { isLightTheme ? Color(red: 0.10, green: 0.12, blue: 0.16).opacity(0.62) : Color.white.opacity(0.68) }
+    @State private var isHovered = false
+    @State private var showQuickPopover = false
 
-    var body: some View {
-        HStack(spacing: compact ? 8 : 11) {
-            // Smooth liquid-glass circular progress ring
-            Button(action: onExpand) {
-                ZStack {
-                    Circle()
-                        .stroke(primaryInk.opacity(0.14), lineWidth: 2.8)
-                    Circle()
-                        .trim(from: 0, to: max(0.03, timer.progress))
-                        .stroke(
-                            AngularGradient(
-                                colors: [glassPalette.tintColor, glassPalette.accentColor, glassPalette.tintColor],
-                                center: .center
-                            ),
-                            style: StrokeStyle(lineWidth: 2.8, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                        .animation(.easeOut(duration: 0.35), value: timer.progress)
+    private var orbDiameter: CGFloat { compact ? 48 : 54 }
+    private var primaryInk: Color { isLightTheme ? Color(red: 0.10, green: 0.13, blue: 0.18) : .white }
+    private var secondaryInk: Color { primaryInk.opacity(isLightTheme ? 0.64 : 0.72) }
+    private var isActiveOrMidway: Bool { timer.isRunning || timer.elapsedSeconds > 0 }
 
-                    Image(systemName: timer.activePreset.symbolName)
-                        .font(.system(size: compact ? 11 : 12.5, weight: .semibold))
-                        .foregroundStyle(timer.isRunning ? glassPalette.accentColor : primaryInk.opacity(0.84))
-                }
-                .frame(width: compact ? 30 : 34, height: compact ? 30 : 34)
-            }
-            .buttonStyle(.plain)
-            .help("放大进入专注模式")
-
-            // Monospaced countdown & subtitle
-            Button(action: onExpand) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(timer.formattedTime)
-                        .font(.system(size: compact ? 16 : 19, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(primaryInk)
-
-                    let subtitle = timer.currentTaskLabel.isEmpty
-                        ? "\(timer.activePreset.rawValue) · \(timer.isRunning ? "进行中" : "点击放大")"
-                        : timer.currentTaskLabel
-                    Text(subtitle)
-                        .font(.system(size: compact ? 9.5 : 10.5, weight: .medium))
-                        .foregroundStyle(secondaryInk)
-                        .lineLimit(1)
-                        .frame(maxWidth: compact ? 74 : 108, alignment: .leading)
-                }
-            }
-            .buttonStyle(.plain)
-            .help("放大进入沉浸专注界面")
-
-            // Crisp browser-style action icons
-            HStack(spacing: compact ? 4 : 6) {
-                pillButton(
-                    symbol: timer.isRunning ? "pause.fill" : "play.fill",
-                    highlighted: timer.isRunning,
-                    help: timer.isRunning ? "暂停计时" : "开始专注"
-                ) {
-                    timer.toggleRunning()
-                }
-
-                pillButton(
-                    symbol: "arrow.up.left.and.arrow.down.right",
-                    highlighted: false,
-                    help: "放大专注视图"
-                ) {
-                    onExpand()
-                }
-
-                pillButton(
-                    symbol: "chart.bar.xaxis",
-                    highlighted: false,
-                    help: "查看学习记录详情"
-                ) {
-                    onOpenHistory()
-                }
-            }
-        }
-        .padding(.leading, compact ? 10 : 12)
-        .padding(.trailing, compact ? 8 : 10)
-        .frame(height: compact ? 46 : 54)
-        .background {
-            Capsule(style: .continuous)
-                .fill(.ultraThinMaterial)
-                .environment(\.colorScheme, isLightTheme ? .light : .dark)
-            Capsule(style: .continuous)
-                .fill(isLightTheme ? Color.white.opacity(0.42) : Color.black.opacity(0.36))
-            Capsule(style: .continuous)
-                .strokeBorder(
-                    isLightTheme ? Color.white.opacity(0.75) : Color.white.opacity(0.18),
-                    lineWidth: 0.9
-                )
-        }
-        .shadow(color: Color.black.opacity(isLightTheme ? 0.12 : 0.30), radius: 14, y: 5)
+    private var compactMinutesLabel: String {
+        "\(max(1, timer.totalSeconds / 60))m"
     }
 
-    private func pillButton(
-        symbol: String,
-        highlighted: Bool,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: compact ? 11 : 12, weight: .semibold))
-                .foregroundStyle(highlighted ? .white : primaryInk.opacity(0.86))
-                .frame(width: compact ? 28 : 30, height: compact ? 28 : 30)
-                .background(
-                    Circle()
-                        .fill(highlighted ? glassPalette.tintColor : primaryInk.opacity(isLightTheme ? 0.08 : 0.12))
-                )
+    var body: some View {
+        Button {
+            if compact {
+                onExpand()
+            } else {
+                showQuickPopover.toggle()
+            }
+        } label: {
+            ZStack {
+                // Base translucent Liquid Glass orb unified with Vela chrome
+                orbGlassSurface
+
+                // Track ring
+                Circle()
+                    .stroke(primaryInk.opacity(isLightTheme ? 0.14 : 0.18), lineWidth: 2.4)
+                    .padding(4)
+
+                // Live progress arc
+                Circle()
+                    .trim(from: 0, to: isActiveOrMidway ? max(0.03, timer.progress) : 0.0)
+                    .stroke(
+                        AngularGradient(
+                            colors: [glassPalette.tintColor, glassPalette.accentColor, glassPalette.tintColor],
+                            center: .center
+                        ),
+                        style: StrokeStyle(lineWidth: 2.6, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .padding(4)
+                    .animation(.easeOut(duration: 0.35), value: timer.progress)
+
+                // Inner content: crisp countdown when running/midway, refined glyph + duration when idle
+                if isActiveOrMidway {
+                    VStack(spacing: 0.5) {
+                        Text(timer.formattedTime)
+                            .font(.system(size: compact ? 10.5 : 11.5, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(primaryInk)
+                            .minimumScaleFactor(0.75)
+                            .lineLimit(1)
+                        Image(systemName: timer.isRunning ? "pause.fill" : "play.fill")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(timer.isRunning ? glassPalette.accentColor : secondaryInk)
+                    }
+                    .padding(.horizontal, 5)
+                } else {
+                    VStack(spacing: 1.5) {
+                        Image(systemName: timer.activePreset.symbolName)
+                            .font(.system(size: compact ? 12.5 : 14, weight: .semibold))
+                            .foregroundStyle(glassPalette.accentColor)
+                        Text(compactMinutesLabel)
+                            .font(.system(size: compact ? 8.5 : 9.5, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(secondaryInk)
+                    }
+                }
+            }
+            .frame(width: orbDiameter, height: orbDiameter)
+            .scaleEffect(isHovered ? 1.07 : 1.0)
+            .shadow(
+                color: (timer.isRunning ? glassPalette.tintColor : Color.black)
+                    .opacity(timer.isRunning ? (isLightTheme ? 0.24 : 0.36) : (isLightTheme ? 0.12 : 0.28)),
+                radius: timer.isRunning ? 14 : 10,
+                y: 4
+            )
+            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: isHovered)
+            .animation(.easeOut(duration: 0.22), value: timer.isRunning)
         }
         .buttonStyle(.plain)
-        .help(help)
+        .onHover { isHovered = $0 }
+        .popover(isPresented: $showQuickPopover, arrowEdge: .bottom) {
+            quickControlPopover
+        }
+        .contextMenu {
+            Button(timer.isRunning ? "暂停专注" : "开始专注", systemImage: timer.isRunning ? "pause.fill" : "play.fill") {
+                timer.toggleRunning()
+            }
+            Button("切换预设（\(timer.activePreset.next.rawValue)）", systemImage: timer.activePreset.next.symbolName) {
+                timer.advancePreset()
+            }
+            if timer.elapsedSeconds > 0 {
+                Button("重置计时", systemImage: "arrow.counterclockwise") {
+                    timer.reset()
+                }
+            }
+            Divider()
+            Button("进入沉浸专注界面", systemImage: "arrow.up.left.and.arrow.down.right", action: onExpand)
+            Button("查看学习记录详情", systemImage: "chart.bar.xaxis", action: onOpenHistory)
+        }
+        .help(timer.isRunning ? "番茄钟进行中 \(timer.formattedTime)（点击展开，长按/右键快捷操作）" : "番茄钟（点击展开控制，长按/右键快捷开始）")
+        .accessibilityLabel("番茄钟，\(timer.formattedTime)")
+    }
+
+    @ViewBuilder
+    private var orbGlassSurface: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            Circle()
+                .fill(.clear)
+                .glassEffect(
+                    Glass.regular
+                        .tint((isLightTheme ? Color.white : Color.black).opacity(isLightTheme ? 0.22 : 0.20))
+                        .interactive(),
+                    in: Circle()
+                )
+                .overlay {
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(isLightTheme ? 0.78 : 0.36),
+                                    Color.white.opacity(isLightTheme ? 0.24 : 0.08)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.85
+                        )
+                }
+        } else {
+            legacyOrbSurface
+        }
+        #else
+        legacyOrbSurface
+        #endif
+    }
+
+    private var legacyOrbSurface: some View {
+        ZStack {
+            Circle()
+                .fill(.ultraThinMaterial)
+                .environment(\.colorScheme, isLightTheme ? .light : .dark)
+            Circle()
+                .fill(isLightTheme ? Color.white.opacity(0.24) : Color.black.opacity(0.22))
+            Circle()
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isLightTheme ? 0.75 : 0.32),
+                            Color.white.opacity(isLightTheme ? 0.20 : 0.08)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
+        }
+    }
+
+    private var quickControlPopover: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: timer.activePreset.symbolName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(glassPalette.tintColor)
+                Text(timer.activePreset.rawValue)
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Text(timer.formattedTime)
+                    .font(.system(size: 18, weight: .bold, design: .rounded).monospacedDigit())
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    timer.toggleRunning()
+                } label: {
+                    Label(timer.isRunning ? "暂停" : "开始", systemImage: timer.isRunning ? "pause.fill" : "play.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                        .background(glassPalette.tintColor, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    timer.reset()
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .frame(width: 32, height: 32)
+                        .background(Color.primary.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("重置计时")
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Button {
+                    showQuickPopover = false
+                    onExpand()
+                } label: {
+                    Label("沉浸专注", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showQuickPopover = false
+                    onOpenHistory()
+                } label: {
+                    Label("学习记录", systemImage: "chart.bar.xaxis")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(14)
+        .frame(width: 236)
+        .environment(\.colorScheme, isLightTheme ? .light : .dark)
     }
 }
 

@@ -101,9 +101,19 @@ enum BrowserMotion {
     static func overview(_ reduced: Bool) -> Animation { reduced ? quiet : overviewCurve }
 
     /// Bidirectional Safari-style Hero zoom between fullscreen viewport and a
-    /// tab overview card: crisp, restrained spring with zero bounce.
+    /// borderless tab overview card: plush, fluid spring with effortless airiness.
     static func overviewHero(_ reduced: Bool) -> Animation {
-        reduced ? quiet : .spring(response: 0.36, dampingFraction: 0.90)
+        reduced ? quiet : .spring(response: 0.39, dampingFraction: 0.87)
+    }
+
+    /// Neighboring cards gliding into the vacated slot after a card is flicked away.
+    static func overviewCardDismiss(_ reduced: Bool) -> Animation {
+        reduced ? quiet : .spring(response: 0.35, dampingFraction: 0.84)
+    }
+
+    /// Active tab glass pill gliding across the macOS tab strip or iPad sidebar.
+    static func tabStripGlide(_ reduced: Bool) -> Animation {
+        reduced ? quiet : .spring(response: 0.32, dampingFraction: 0.82)
     }
 
     /// The main surface changing: home ↔ page, page ↔ error, and the page
@@ -183,10 +193,8 @@ enum BrowserMotion {
         reduced ? nil : .easeOut(duration: 0.15)
     }
 
-    /// Switching tabs cross-fades two documents; it is the one transition
-    /// deliberately shorter than the rest, because it happens under the
-    /// finger's own timing.
+    /// Switching tabs cross-fades two documents smoothly under the finger's timing.
     static func tabSwitch(_ reduced: Bool) -> Animation {
-        reduced ? quiet : .easeInOut(duration: 0.18)
+        reduced ? quiet : .spring(response: 0.28, dampingFraction: 0.92)
     }
 }

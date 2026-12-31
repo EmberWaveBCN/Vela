@@ -176,11 +176,13 @@ final class TabOverviewLiveHandoffTests: XCTestCase {
         )
         XCTAssertEqual(enterHero.currentFrame, fullscreen)
         XCTAssertEqual(enterHero.currentCornerRadius, 0)
+        XCTAssertEqual(enterHero.cardWeight, 0)
         XCTAssertEqual(enterHero.cardReferenceSize, card.size)
 
         enterHero.isExpandedToTarget = true
         XCTAssertEqual(enterHero.currentFrame, card)
         XCTAssertEqual(enterHero.currentCornerRadius, 20)
+        XCTAssertEqual(enterHero.cardWeight, 1)
 
         var exitHero = TabOverviewHeroState(
             id: UUID(),
@@ -199,11 +201,13 @@ final class TabOverviewLiveHandoffTests: XCTestCase {
         )
         XCTAssertEqual(exitHero.currentFrame, card)
         XCTAssertEqual(exitHero.currentCornerRadius, 20)
+        XCTAssertEqual(exitHero.cardWeight, 1)
         XCTAssertEqual(exitHero.cardReferenceSize, card.size)
 
         exitHero.isExpandedToTarget = true
         XCTAssertEqual(exitHero.currentFrame, fullscreen)
         XCTAssertEqual(exitHero.currentCornerRadius, 0)
+        XCTAssertEqual(exitHero.cardWeight, 0)
 
         let shell = ShellState()
         let initialGeneration = shell.tabOverviewTransitionGeneration

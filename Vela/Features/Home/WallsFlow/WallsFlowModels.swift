@@ -219,7 +219,7 @@ public enum WallsFlowParticleEffect: String, CaseIterable, Codable, Identifiable
     public var displayName: String {
         switch self {
         case .none: return "关闭"
-        case .springRain: return "春 · 春风细雨"
+        case .springRain: return "春 · 春风花雨"
         case .summerDrops: return "夏 · 盛夏雨滴"
         case .autumnLeaves: return "秋 · 秋风红枫"
         case .winterSnow: return "冬 · 冬日飘雪"
@@ -239,10 +239,10 @@ public enum WallsFlowParticleEffect: String, CaseIterable, Codable, Identifiable
     public var subtitle: String {
         switch self {
         case .none: return "不显示季节环境特效"
-        case .springRain: return "柔风细雨碰撞控件激起涟漪，划过可拨开雨幕"
-        case .summerDrops: return "玻璃水珠凝结重力滑落聚并，划过如雨刮擦拭"
-        case .autumnLeaves: return "红枫落叶翻滚飘落贴合堆积，划过可扫叶旋舞"
-        case .winterSnow: return "冬雪贴合轮廓逐片累积，划过可清扫激起雪沫"
+        case .springRain: return "微风樱花瓣伴春风细雨飘落，碰撞激起涟漪并可划过拨开"
+        case .summerDrops: return "玻璃微雾凝结与折射水珠滑落聚并，划过如雨刮擦出清晰视窗"
+        case .autumnLeaves: return "红枫银杏叶 3D 翻飞并真实单叶叠落堆积，划过可扫叶旋舞"
+        case .winterSnow: return "真实轮廓蓬松积雪与斜坡滑落雪崩，侧栏推雪且可清扫飞溅"
         }
     }
 
@@ -286,6 +286,41 @@ public struct WallsFlowTodoItem: Identifiable, Codable, Equatable, Sendable {
         self.text = text
         self.isCompleted = isCompleted
         self.createdAt = createdAt
+    }
+}
+
+public struct WallsFlowQuickNoteItem: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var title: String
+    public var content: String
+    public var isPinned: Bool
+    public var updatedAt: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        title: String = "",
+        content: String = "",
+        isPinned: Bool = false,
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.title = title
+        self.content = content
+        self.isPinned = isPinned
+        self.updatedAt = updatedAt
+    }
+
+    public var displayTitle: String {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty { return trimmedTitle }
+        let firstLine = content
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty }) ?? ""
+        if !firstLine.isEmpty {
+            return String(firstLine.prefix(14))
+        }
+        return "新便签"
     }
 }
 
@@ -348,6 +383,7 @@ public struct WallsFlowPreferences: Codable, Equatable, Sendable {
     public var dailyMessage: String = ""
     public var todos: [WallsFlowTodoItem] = []
     public var quickNote: String = ""
+    public var quickNotes: [WallsFlowQuickNoteItem] = []
     public var focusHistory: [WallsFlowFocusSessionRecord] = []
 
     public init() {}
@@ -385,6 +421,12 @@ public struct WallsFlowPreferences: Codable, Equatable, Sendable {
         dailyMessage = try c.decodeIfPresent(String.self, forKey: .dailyMessage) ?? ""
         todos = try c.decodeIfPresent([WallsFlowTodoItem].self, forKey: .todos) ?? []
         quickNote = try c.decodeIfPresent(String.self, forKey: .quickNote) ?? ""
+        let decodedNotes = try c.decodeIfPresent([WallsFlowQuickNoteItem].self, forKey: .quickNotes) ?? []
+        if decodedNotes.isEmpty && !quickNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            quickNotes = [WallsFlowQuickNoteItem(title: "快捷便签", content: quickNote, isPinned: true)]
+        } else {
+            quickNotes = decodedNotes
+        }
         focusHistory = try c.decodeIfPresent([WallsFlowFocusSessionRecord].self, forKey: .focusHistory) ?? []
     }
 }
@@ -572,6 +614,76 @@ public final class WallsFlowStore {
 
     public func clearCompletedTodos() {
         preferences.todos.removeAll { $0.isCompleted }
+    }
+
+    // MARK: - Multi-Note Quick Notes Operations
+
+    public var sortedQuickNotes: [WallsFlowQuickNoteItem] {
+        preferences.quickNotes.sorted { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+            return lhs.updatedAt > rhs.updatedAt
+        }
+    }
+
+    @discardableResult
+    public func ensureInitialQuickNote() -> WallsFlowQuickNoteItem {
+        if let existing = sortedQuickNotes.first {
+            return existing
+        }
+        let seed = WallsFlowQuickNoteItem(
+            title: "",
+            content: preferences.quickNote,
+            isPinned: false,
+            updatedAt: Date()
+        )
+        preferences.quickNotes = [seed]
+        return seed
+    }
+
+    @discardableResult
+    public func createQuickNote(title: String = "", content: String = "") -> WallsFlowQuickNoteItem {
+        let note = WallsFlowQuickNoteItem(title: title, content: content, isPinned: false, updatedAt: Date())
+        preferences.quickNotes.insert(note, at: 0)
+        syncLegacyQuickNote()
+        return note
+    }
+
+    public func updateQuickNote(id: String, title: String, content: String) {
+        if let idx = preferences.quickNotes.firstIndex(where: { $0.id == id }) {
+            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if preferences.quickNotes[idx].title == trimmedTitle && preferences.quickNotes[idx].content == content {
+                return
+            }
+            preferences.quickNotes[idx].title = trimmedTitle
+            preferences.quickNotes[idx].content = content
+            preferences.quickNotes[idx].updatedAt = Date()
+        } else {
+            let note = WallsFlowQuickNoteItem(
+                id: id,
+                title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                content: content,
+                isPinned: false,
+                updatedAt: Date()
+            )
+            preferences.quickNotes.insert(note, at: 0)
+        }
+        syncLegacyQuickNote()
+    }
+
+    public func togglePinQuickNote(id: String) {
+        guard let idx = preferences.quickNotes.firstIndex(where: { $0.id == id }) else { return }
+        preferences.quickNotes[idx].isPinned.toggle()
+        preferences.quickNotes[idx].updatedAt = Date()
+        syncLegacyQuickNote()
+    }
+
+    public func removeQuickNote(id: String) {
+        preferences.quickNotes.removeAll { $0.id == id }
+        syncLegacyQuickNote()
+    }
+
+    private func syncLegacyQuickNote() {
+        preferences.quickNote = sortedQuickNotes.first?.content ?? ""
     }
 
     // MARK: - Study / Focus Session History & Analytics

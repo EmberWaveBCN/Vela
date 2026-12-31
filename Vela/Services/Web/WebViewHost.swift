@@ -37,6 +37,7 @@
 //  every time the tab strip changes.
 //
 
+import QuartzCore
 import SwiftUI
 import UIKit
 import WebKit
@@ -117,6 +118,9 @@ struct WebViewHost: UIViewRepresentable {
     }
 
     func updateUIView(_ container: WebViewContainerView, context: Context) {
+        context.coordinator.isUpdatingUIView = true
+        defer { context.coordinator.isUpdatingUIView = false }
+
         // Restart the observation whenever the hosted web view changes, which
         // happens when a tab is discarded and rebuilt.
         if context.coordinator.observedWebView !== webView {
@@ -127,40 +131,40 @@ struct WebViewHost: UIViewRepresentable {
         container.protectsStatusBar = protectsStatusBar
         container.statusBarStrip = statusBarStrip
         container.pullReducesTransparency = reduceTransparency
-        container.pullSurface = UIColor(palette.card)
-        container.pullAccent = UIColor(palette.accent)
+        if context.coordinator.lastPullPaletteId != palette.id {
+            context.coordinator.lastPullPaletteId = palette.id
+            container.pullSurface = UIColor(palette.card)
+            container.pullAccent = UIColor(palette.accent)
+        }
         context.coordinator.configurePullToRefresh(
             webView: webView,
             container: container,
             handler: onPullToRefresh
         )
 
-        let pageColour = UIColor(pageColor)
-        // Overscroll shows the colour WebKit paints behind the document;
-        // matching it to the page keeps a dark site from flashing white at
-        // either end of a bounce.
-        if webView.underPageBackgroundColor != pageColour {
-            webView.underPageBackgroundColor = pageColour
-        }
-        // The view's own background is the second place white comes from: a
-        // page's composited layer that is transparent in the wrong spot — a
-        // rounded card, an embedded frame, a dialog's backdrop — shows this
-        // colour, and it is white until someone says otherwise. It is the
-        // app's canvas, not the page's: a page's own sample can name a white
-        // surface it paints in a corner, and painting that behind the whole
-        // document is exactly how a dark page grows a pale rectangle. The
-        // web view's forced appearance resolves this colour, so the canvas is
-        // black in dark mode and white in light.
-        let canvasColour = UIColor.systemBackground
-        if webView.backgroundColor != canvasColour {
-            webView.backgroundColor = canvasColour
-        }
-        // The scroll view sits between the page and that background, and it
-        // carries a surface of its own. Left as it was, a page layer that is
-        // transparent in the wrong spot shows the scroll view instead of the
-        // canvas — the third place a pale rectangle can come from.
-        if webView.scrollView.backgroundColor != .clear {
-            webView.scrollView.backgroundColor = .clear
+        if context.coordinator.lastPageColor != pageColor || context.coordinator.coloredWebView !== webView {
+            context.coordinator.lastPageColor = pageColor
+            context.coordinator.coloredWebView = webView
+            let pageColour = UIColor(pageColor)
+            // Overscroll shows the colour WebKit paints behind the document;
+            // matching it to the page keeps a dark site from flashing white at
+            // either end of a bounce.
+            if webView.underPageBackgroundColor != pageColour {
+                webView.underPageBackgroundColor = pageColour
+            }
+            // The view's own background is the second place white comes from: a
+            // page's composited layer that is transparent in the wrong spot — a
+            // rounded card, an embedded frame, a dialog's backdrop — shows this
+            // colour, and it is white until someone says otherwise.
+            let canvasColour = UIColor.systemBackground
+            if webView.backgroundColor != canvasColour {
+                webView.backgroundColor = canvasColour
+            }
+            // The scroll view sits between the page and that background, and it
+            // carries a surface of its own.
+            if webView.scrollView.backgroundColor != .clear {
+                webView.scrollView.backgroundColor = .clear
+            }
         }
 
         let scrollView = webView.scrollView
@@ -277,14 +281,17 @@ struct WebViewHost: UIViewRepresentable {
             }
         }
         private var offsetObservation: NSKeyValueObservation?
-        private var pendingOffset: Double?
-        private var scrollDeliveryTask: Task<Void, Never>?
+        private var lastReportedScrollOffset: Double = .nan
+        var isUpdatingUIView: Bool = false
+        var lastPageColor: Color?
+        weak var coloredWebView: WKWebView?
+        var lastPullPaletteId: String?
         private var progressObservation: NSKeyValueObservation?
-        /// Progress arrives on every WebKit tick. The shell is an observable
-        /// object, so writing each tick invalidates the whole view tree tens of
-        /// times a second. Deliver at most ten per second, except for the two
-        /// edges (start and finish) which must be immediate.
+        /// Progress arrives on every WebKit tick. Deliver at most ~6 per second
+        /// and skip tiny deltas, except for the two edges (start and finish)
+        /// which must be immediate.
         private var latestProgress: Double = 0
+        private var lastDeliveredProgress: Double = -1
         private var lastProgressDelivery: TimeInterval = 0
         private var progressDeliveryTask: Task<Void, Never>?
         private var progressHandler: ((Double) -> Void)?
@@ -308,28 +315,24 @@ struct WebViewHost: UIViewRepresentable {
 
             if let onScroll {
                 offsetObservation = webView.scrollView.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in
-                    // Normalised against the top inset, so the number the shell
-                    // sees is the distance from the document's own top rather
-                    // than the raw offset — which starts at minus the inset,
-                    // since the scroll view rests there when the page is at
-                    // its top.
                     let offset = Double(scrollView.contentOffset.y + scrollView.contentInset.top)
-                    let enqueue: @MainActor () -> Void = { [weak self] in
-                        guard let self else { return }
-                        self.pendingOffset = offset
-                        guard self.scrollDeliveryTask == nil else { return }
-                        self.scrollDeliveryTask = Task { @MainActor [weak self] in
-                            guard !Task.isCancelled, let self else { return }
-                            let latest = self.pendingOffset
-                            self.pendingOffset = nil
-                            self.scrollDeliveryTask = nil
-                            if let latest { onScroll(latest) }
-                        }
-                    }
                     if Thread.isMainThread {
-                        MainActor.assumeIsolated { enqueue() }
+                        MainActor.assumeIsolated {
+                            guard let self, !self.isUpdatingUIView else { return }
+                            if self.lastReportedScrollOffset.isFinite,
+                               abs(offset - self.lastReportedScrollOffset) <= 0.25,
+                               offset > 2 {
+                                return
+                            }
+                            self.lastReportedScrollOffset = offset
+                            onScroll(offset)
+                        }
                     } else {
-                        Task { @MainActor in enqueue() }
+                        Task { @MainActor [weak self] in
+                            guard let self, !self.isUpdatingUIView else { return }
+                            self.lastReportedScrollOffset = offset
+                            onScroll(offset)
+                        }
                     }
                 }
             }
@@ -401,15 +404,14 @@ struct WebViewHost: UIViewRepresentable {
         func stopObserving() {
             offsetObservation?.invalidate()
             offsetObservation = nil
-            scrollDeliveryTask?.cancel()
-            scrollDeliveryTask = nil
-            pendingOffset = nil
+            lastReportedScrollOffset = .nan
             progressObservation?.invalidate()
             progressObservation = nil
             progressDeliveryTask?.cancel()
             progressDeliveryTask = nil
             progressHandler = nil
             latestProgress = 0
+            lastDeliveredProgress = -1
             lastProgressDelivery = 0
             observedWebView = nil
             zoomedWebView = nil
@@ -421,13 +423,16 @@ struct WebViewHost: UIViewRepresentable {
         private func receiveProgress(_ progress: Double) {
             guard progressHandler != nil else { return }
             latestProgress = progress
-            let now = Date().timeIntervalSinceReferenceDate
+            let now = CACurrentMediaTime()
             let isEdge = progress <= 0.01 || progress >= 0.999
-            if isEdge || now - lastProgressDelivery >= 0.1 {
+            if !isEdge && lastDeliveredProgress >= 0 && abs(progress - lastDeliveredProgress) < 0.025 {
+                return
+            }
+            if isEdge || now - lastProgressDelivery >= 0.16 {
                 deliverProgress()
             } else if progressDeliveryTask == nil {
                 progressDeliveryTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    try? await Task.sleep(nanoseconds: 160_000_000)
                     guard !Task.isCancelled else { return }
                     self?.progressDeliveryTask = nil
                     self?.deliverProgress()
@@ -439,15 +444,19 @@ struct WebViewHost: UIViewRepresentable {
             progressDeliveryTask?.cancel()
             progressDeliveryTask = nil
             guard let handler = progressHandler else { return }
-            lastProgressDelivery = Date().timeIntervalSinceReferenceDate
             let value = latestProgress
-            Task { @MainActor in
+            lastProgressDelivery = CACurrentMediaTime()
+            lastDeliveredProgress = value
+            if isUpdatingUIView {
+                Task { @MainActor in
+                    handler(value)
+                }
+            } else {
                 handler(value)
             }
         }
 
         deinit {
-            scrollDeliveryTask?.cancel()
             offsetObservation?.invalidate()
             progressObservation?.invalidate()
             progressDeliveryTask?.cancel()

@@ -295,7 +295,8 @@ public enum WebPageScripts {
 
     // MARK: - Scroll
 
-    /// Samples the document offset for session restoration.
+    /// Samples the document offset for session restoration once scrolling settles,
+    /// avoiding mid-fling IPC chatter during fast vertical feed scrolling.
     public static let scrollReporter = """
     (function () {
       if (window.__velaScrollReporterInstalled === true) { return; }
@@ -307,7 +308,7 @@ public enum WebPageScripts {
       function emit() {
         pending = null;
         var y = window.scrollY || 0;
-        if (y === lastY) return;
+        if (Math.abs(y - lastY) < 1) return;
         var handler = window.webkit?.messageHandlers?.\(Handler.scroll.rawValue);
         if (!handler) return;
         handler.postMessage({ offsetY: y });
@@ -316,11 +317,17 @@ public enum WebPageScripts {
 
       window.addEventListener('scroll', function () {
         if (window.scrollY <= 0 && lastY > 0) {
-          if (pending !== null) window.clearTimeout(pending);
+          if (pending !== null) {
+            window.clearTimeout(pending);
+            pending = null;
+          }
           emit();
-        } else if (pending === null) {
-          pending = window.setTimeout(emit, 100);
+          return;
         }
+        if (pending !== null) {
+          window.clearTimeout(pending);
+        }
+        pending = window.setTimeout(emit, 450);
       }, { passive: true });
     })();
     """

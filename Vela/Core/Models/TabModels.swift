@@ -436,14 +436,17 @@ public final class BrowserTabState: Identifiable {
     public var lastDiscardReason: TabDiscardReason
     public var lastCrashReason: TabCrashReason
     public var lastLoadedAt: Date?
-    public var scrollOffsetY: Double
+    /// Persisted scroll offset used solely for session/discard restoration.
+    /// Excluded from `@Observable` tracking so scroll updates never invalidate
+    /// SwiftUI views during fast page scrolling.
+    @ObservationIgnored public var scrollOffsetY: Double
     /// Set when the next document that finishes loading should be scrolled to
     /// `scrollOffsetY`. Written when a web view is discarded or a session is
     /// restored, consumed by `didFinish`.
     ///
     /// Runtime-only: a flag that survived to disk would make a tab restore a
     /// position the user has since left.
-    public var pendingScrollRestore: Bool
+    @ObservationIgnored public var pendingScrollRestore: Bool
     /// Whether the document on screen came from an offline archive rather than
     /// the network. A web archive loads with a synthetic document URL, and this
     /// is what stops `didCommit` from replacing the tab's real address with it.

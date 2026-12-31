@@ -407,28 +407,26 @@ extension View {
                 .fill(
                     LinearGradient(
                         stops: [
-                            .init(color: .white.opacity(0.24), location: 0),
-                            .init(color: .white.opacity(0.05), location: 0.4),
+                            .init(color: .white.opacity(0.20), location: 0),
+                            .init(color: .white.opacity(0.04), location: 0.38),
                             .init(color: .clear, location: 0.72)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
                 )
-                .blendMode(.plusLighter)
                 .allowsHitTesting(false)
         }
         .overlay {
             shape
                 .strokeBorder(
                     LinearGradient(
-                        colors: [.white.opacity(0.42), .white.opacity(0.04)],
+                        colors: [.white.opacity(0.38), .white.opacity(0.04)],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: 1
+                    lineWidth: 0.85
                 )
-                .blendMode(.plusLighter)
                 .allowsHitTesting(false)
         }
     }

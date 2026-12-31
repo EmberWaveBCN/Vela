@@ -37,7 +37,7 @@ extension BrowserShellView {
                             navigate(to: url, in: submissionTab)
                         },
                         onOpenManager: { showBookmarks = true },
-                        isHidden: chromeHidden
+                        isHidden: chromeHidden || isShowingWallsFlowHome
                     )
                 }
                 .opacity(hideForOverview ? 0 : 1)
@@ -59,6 +59,7 @@ extension BrowserShellView {
                 .padding(.top, chromeHidden ? 0 : padBarsHeight + 4)
         }
         .animation(BrowserMotion.chrome(reduceMotion), value: chromeHidden)
+        .animation(BrowserMotion.chrome(reduceMotion), value: isShowingWallsFlowHome)
         .animation(BrowserMotion.jelly(reduceMotion), value: showPadSidebar)
         // The reader takes the top bar with it on the same curve as the phone
         // layout's command bar, so entering 小说模式 reads as one movement on
@@ -74,7 +75,8 @@ extension BrowserShellView {
     /// there when the toolbar bookmark root has something in it, which is why
     /// the number is computed rather than a constant.
     var padBarsHeight: CGFloat {
-        let bookmarks: CGFloat = BookmarksBarView.hasVisibleBookmarks(in: env) ? 36 : 0
+        let showsBookmarks = !isShowingWallsFlowHome && BookmarksBarView.hasVisibleBookmarks(in: env)
+        let bookmarks: CGFloat = showsBookmarks ? 36 : 0
         return Self.padTopBarHeight + bookmarks
     }
 
